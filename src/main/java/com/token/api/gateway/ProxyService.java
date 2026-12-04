@@ -64,6 +64,11 @@ public class ProxyService {
   private long connectTimeoutMs;
   @Value("${token.upstream.read-timeout-ms:600000}")
   private long readTimeoutMs;
+  /** 本地模型名=上游模型名，逗号分隔。接 OpenRouter 这类带厂商前缀的上游时需要 */
+  @Value("${token.upstream.model-map:}")
+  private String modelMapRaw;
+
+  private final java.util.Map<String, String> modelAlias = new java.util.concurrent.ConcurrentHashMap<>();
 
   private final HttpClient http;
 
@@ -138,7 +143,7 @@ public class ProxyService {
         if (!stream) {
           // 非流式：一次性返回完整 JSON，SDK 的 create() 与 messages.create() 都走这里
           if (upstreamEnabled) {
-            byte[] payload = fetchUpstreamOnce(rawBody);
+            byte[] payload = fetchUpstreamOnce(upstreamBody(rawBody, model, false));
             String text = new String(payload, StandardCharsets.UTF_8);
             int outTok = Math.max(matchInt(text, "output_tokens", "completion_tokens"), 1);
             int inTok = matchInt(text, "input_tokens", "prompt_tokens");
@@ -159,7 +164,7 @@ public class ProxyService {
             outputTokens = outTok;
           }
         } else if (upstreamEnabled) {
-          UpstreamResult result = streamUpstream(endpoint, rawBody, model, out, ttfb, start);
+          UpstreamResult result = streamUpstream(endpoint, upstreamBody(rawBody, model, true), model, out, ttfb, start);
           outputTokens = result.outputTokens();
           if (result.inputTokens() > 0) {
             effectiveInput[0] = result.inputTokens();
@@ -199,6 +204,49 @@ public class ProxyService {
   }
 
   private record UpstreamResult(int inputTokens, int outputTokens) {}
+
+  /** @Value 在构造之后才注入，映射必须在这里解析，不能放构造里 */
+  @jakarta.annotation.PostConstruct
+  void initModelAlias() {
+    modelAlias.clear();
+    if (modelMapRaw == null || modelMapRaw.isBlank()) {
+      return;
+    }
+    for (String pair : modelMapRaw.split(",")) {
+      int idx = pair.indexOf('=');
+      if (idx > 0) {
+        modelAlias.put(pair.substring(0, idx).trim(), pair.substring(idx + 1).trim());
+      }
+    }
+    log.info("上游模型映射已加载 {} 条：{}", modelAlias.size(), modelAlias);
+  }
+
+  /**
+   * 转发前改写请求体：① 本地模型名映射成上游模型名（OpenRouter 这类需要厂商前缀）；
+   * ② OpenAI 协议的流式请求补上 include_usage，否则拿不到真实 token 数、只能估算扣费。
+   */
+  private String upstreamBody(String rawBody, String localModel, boolean stream) {
+    String target = modelAlias.get(localModel);
+    boolean needUsage = stream && !"anthropic".equalsIgnoreCase(upstreamType);
+    if (target == null && !needUsage) {
+      return rawBody;
+    }
+    try {
+      com.fasterxml.jackson.databind.node.ObjectNode node =
+          (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(rawBody);
+      if (target != null) {
+        node.put("model", target);
+      }
+      if (needUsage && node.get("stream_options") == null) {
+        com.fasterxml.jackson.databind.node.ObjectNode opts = node.putObject("stream_options");
+        opts.put("include_usage", true);
+      }
+      return mapper.writeValueAsString(node);
+    } catch (Exception e) {
+      log.warn("请求体改写失败，按原文转发：{}", e.getMessage());
+      return rawBody;
+    }
+  }
 
   private String extractModel(String rawBody) {
     try {

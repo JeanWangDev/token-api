@@ -41,6 +41,8 @@ public class SecurityConfig {
             // 兼容 OpenAI / Anthropic 的网关入口，由 api key 自行鉴权
             .requestMatchers("/v1/**").permitAll()
             .requestMatchers("/api/auth/**").permitAll()
+            // 支付通道异步回调：不依赖 JWT，靠 Provider 内验签
+            .requestMatchers(HttpMethod.POST, "/api/pay/notify/**").permitAll()
             .requestMatchers("/h2-console/**").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/public/**").permitAll()
             .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()

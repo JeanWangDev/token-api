@@ -11,6 +11,7 @@
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/common/BizException.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/common/Crypto.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/common/GlobalExceptionHandler.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/common/TraceIdFilter.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/config/DataInitializer.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/config/SecurityConfig.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/dashboard/DashboardController.java
@@ -20,6 +21,16 @@
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/keys/KeyController.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/keys/KeyService.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/model/Dtos.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/pay/PayController.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/pay/PayProperties.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/pay/PayReconcileJob.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/pay/PayRepo.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/pay/PayService.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/pay/PaySettleService.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/pay/PaymentProvider.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/pay/provider/AggPayProvider.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/pay/provider/MockPayProvider.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/pay/provider/UsdtPayProvider.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/repo/BillingRepo.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/repo/CatalogRepo.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/repo/KeyRepo.java

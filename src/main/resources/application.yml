@@ -40,8 +40,31 @@ token:
     base-url: ${TOKEN_UPSTREAM_BASE_URL:https://api.openai.com}
     api-key: ${TOKEN_UPSTREAM_API_KEY:}
     default-model: ${TOKEN_UPSTREAM_MODEL:gpt-4o-mini}
+    model-map: ${TOKEN_UPSTREAM_MODEL_MAP:}
     connect-timeout-ms: 5000
     read-timeout-ms: 600000
+
+  # 支付通道。mock=本地联调（无需资质）；aggpay=聚合支付；usdt=链上转账
+  pay:
+    channel: ${TOKEN_PAY_CHANNEL:mock}
+    notify-base: ${TOKEN_PAY_NOTIFY_BASE:http://127.0.0.1:8080}
+    order-ttl-minutes: ${TOKEN_PAY_ORDER_TTL_MINUTES:30}
+    min-amount-cny: ${TOKEN_PAY_MIN_AMOUNT_CNY:1}
+    max-amount-cny: ${TOKEN_PAY_MAX_AMOUNT_CNY:50000}
+    aggpay:
+      base-url: ${TOKEN_PAY_AGGPAY_BASE_URL:}
+      app-id: ${TOKEN_PAY_AGGPAY_APP_ID:}
+      app-secret: ${TOKEN_PAY_AGGPAY_APP_SECRET:}
+      create-path: ${TOKEN_PAY_AGGPAY_CREATE_PATH:/mapi.php}
+      query-path: ${TOKEN_PAY_AGGPAY_QUERY_PATH:/api.php}
+      submit-path: ${TOKEN_PAY_AGGPAY_SUBMIT_PATH:/submit.php}
+      refund-path: ${TOKEN_PAY_AGGPAY_REFUND_PATH:}
+      sign-type: ${TOKEN_PAY_AGGPAY_SIGN_TYPE:HMAC-SHA256}
+      amount-unit: ${TOKEN_PAY_AGGPAY_AMOUNT_UNIT:yuan}
+    usdt:
+      address: ${TOKEN_PAY_USDT_ADDRESS:}
+      network: ${TOKEN_PAY_USDT_NETWORK:TRC20}
+      rate: ${TOKEN_PAY_USDT_RATE:7.1}
 
 logging:
   level:
