@@ -1,0 +1,79 @@
+# ============================================================================
+# token-api 主配置
+# 环境由 SPRING_PROFILES_ACTIVE 控制：h2（默认，零依赖启动）| mysql（生产）
+# 规则：任何密钥、数据库密码都不允许写进仓库，一律环境变量注入
+# ============================================================================
+spring:
+  application:
+    name: token-api
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:h2}
+  jackson:
+    time-zone: Asia/Shanghai
+    default-property-inclusion: non_null
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+  sql:
+    init:
+      mode: never
+
+server:
+  port: ${SERVER_PORT:8080}
+  tomcat:
+    max-connections: 8192
+    threads:
+      max: 200
+  compression:
+    enabled: false          # 流式响应不能压缩，否则 SSE 会被积攒
+
+token:
+  jwt:
+    secret: ${TOKEN_JWT_SECRET:token-dev-secret-change-me-at-least-32-bytes}
+    expire-hours: ${TOKEN_JWT_EXPIRE_HOURS:168}
+  cors:
+    allowed-origins: ${TOKEN_CORS_ORIGINS:http://127.0.0.1:3000,http://localhost:3000}
+  # 上游渠道。enabled=false 时走内置 mock 上游，用于本地联调与演示
+  upstream:
+    enabled: ${TOKEN_UPSTREAM_ENABLED:false}
+    type: ${TOKEN_UPSTREAM_TYPE:openai}     # openai | anthropic
+    base-url: ${TOKEN_UPSTREAM_BASE_URL:https://api.openai.com}
+    api-key: ${TOKEN_UPSTREAM_API_KEY:}
+    default-model: ${TOKEN_UPSTREAM_MODEL:gpt-4o-mini}
+    connect-timeout-ms: 5000
+    read-timeout-ms: 600000
+
+logging:
+  level:
+    root: INFO
+    com.token.api: INFO
+
+---
+spring:
+  config:
+    activate:
+      on-profile: h2
+  datasource:
+    url: jdbc:h2:mem:token;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+
+---
+spring:
+  config:
+    activate:
+      on-profile: mysql
+  datasource:
+    url: jdbc:mysql://${TOKEN_DB_HOST:127.0.0.1}:${TOKEN_DB_PORT:3306}/${TOKEN_DB_NAME:token}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: ${TOKEN_DB_USER:token}
+    password: ${TOKEN_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 5000
