@@ -2,7 +2,9 @@ package com.token.api.gateway;
 
 import com.token.api.common.BizException;
 import jakarta.annotation.PostConstruct;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,10 +33,11 @@ public class UpstreamRouter {
       "kimi", "https://api.moonshot.cn/v1",
       "zhipu", "https://open.bigmodel.cn/api/paas/v4");
 
-  public record Target(String provider, String type, String baseUrl, String apiKey,
-                       String path, String model) {}
+  public record Target(long channelId, String provider, String type, String baseUrl,
+                       String apiKey, String path, String model) {}
 
   private final UpstreamProperties props;
+  private final ChannelRegistry registry;
   /** 规范化的 provider：name → 完整配置 */
   private final Map<String, Target> providers = new LinkedHashMap<>();
   /** 显式路由：本地模型名 → provider */
@@ -44,8 +47,9 @@ public class UpstreamRouter {
   /** 旧版 model-map：本地名 → 上游名 */
   private final Map<String, String> legacyModelMap = new ConcurrentHashMap<>();
 
-  public UpstreamRouter(UpstreamProperties props) {
+  public UpstreamRouter(UpstreamProperties props, ChannelRegistry registry) {
     this.props = props;
+    this.registry = registry;
   }
 
   @PostConstruct
@@ -68,7 +72,7 @@ public class UpstreamRouter {
       String type = p.getType() == null ? "openai" : p.getType().trim().toLowerCase(Locale.ROOT);
       String path = firstNonBlank(p.getPath(),
           "anthropic".equals(type) ? "/messages" : "/chat/completions");
-      providers.put(name, new Target(name, type, stripTrailingSlash(base),
+      providers.put(name, new Target(0, name, type, stripTrailingSlash(base),
           p.getApiKey() == null ? "" : p.getApiKey().trim(), path, null));
     });
 
@@ -76,7 +80,7 @@ public class UpstreamRouter {
     if (providers.isEmpty() && props.getBaseUrl() != null && !props.getBaseUrl().isBlank()) {
       String type = props.getType() == null ? "openai" : props.getType().trim().toLowerCase(Locale.ROOT);
       String path = "anthropic".equals(type) ? "/messages" : "/v1/chat/completions";
-      providers.put("default", new Target("default", type,
+      providers.put("default", new Target(0, "default", type,
           stripTrailingSlash(props.getBaseUrl().trim()),
           props.getApiKey() == null ? "" : props.getApiKey().trim(), path, null));
     }
@@ -135,15 +139,35 @@ public class UpstreamRouter {
   }
 
   /**
-   * 解析本次请求该走哪个上游。找不到可用渠道时抛 502，让调用方明确知道是配置问题，
-   * 而不是悄悄回一条 mock 假回复。
+   * 解析本次请求可以走的上游，按优先级返回全部候选（第一个是首选）。
+   *
+   * <p>渠道来自数据库（ChannelRegistry），因此同一模型可以挂多条渠道做故障转移；
+   * 数据库一条都没命中时回退到环境变量里的 provider，保证升级过程不断流。
    */
-  public Target resolve(String localModel) {
+  public List<Target> resolveAll(String localModel) {
     String model = localModel == null || localModel.isBlank() ? props.getDefaultModel() : localModel;
 
+    List<ChannelRegistry.Channel> candidates = registry.candidates(model);
+    List<Target> out = new ArrayList<>();
+    for (ChannelRegistry.Channel c : candidates) {
+      if (c.apiKey() == null || c.apiKey().isBlank()) {
+        continue;
+      }
+      String upstream = registry.upstreamModel(c, model);
+      // env 里的 routes 显式别名优先于渠道记录（保留旧行为）
+      String alias = routeModel.get(model);
+      if (alias != null && !alias.isBlank() && candidates.size() == 1) {
+        upstream = alias;
+      }
+      out.add(new Target(c.id(), c.name(), c.type(), c.baseUrl(), c.apiKey(), c.path(), upstream));
+    }
+    if (!out.isEmpty()) {
+      return out;
+    }
+
+    // ── 回退：环境变量里的 provider ──
     String providerName = routeProvider.get(model);
     String upstreamModel = routeModel.getOrDefault(model, model);
-
     if (providerName == null) {
       String mapped = legacyModelMap.get(model);
       if (mapped != null) {
@@ -158,9 +182,8 @@ public class UpstreamRouter {
       providerName = "default";
     }
     if (providerName == null) {
-      throw new BizException("模型 " + model + " 没有配置上游渠道，请检查 TOKEN_UPSTREAM_ROUTES", 502);
+      throw new BizException("模型 " + model + " 没有配置上游渠道，请在控制台配置渠道或设置 TOKEN_UPSTREAM_ROUTES", 502);
     }
-
     Target t = providers.get(providerName);
     if (t == null) {
       throw new BizException("路由指向了不存在的上游渠道：" + providerName, 502);
@@ -168,7 +191,22 @@ public class UpstreamRouter {
     if (t.apiKey() == null || t.apiKey().isBlank()) {
       throw new BizException("上游渠道 " + providerName + " 未配置 API Key", 502);
     }
-    return new Target(t.provider(), t.type(), t.baseUrl(), t.apiKey(), t.path(), upstreamModel);
+    return List.of(new Target(0, t.provider(), t.type(), t.baseUrl(), t.apiKey(), t.path(),
+        upstreamModel));
+  }
+
+  /** 兼容旧调用：只取首选渠道。 */
+  public Target resolve(String localModel) {
+    List<Target> all = resolveAll(localModel);
+    if (all.isEmpty()) {
+      throw new BizException("模型 " + localModel + " 没有可用上游渠道", 502);
+    }
+    return all.get(0);
+  }
+
+  /** 把请求结果回写到渠道健康分 */
+  public void mark(long channelId, boolean ok, String error, Integer probeMs) {
+    registry.mark(channelId, ok, error, probeMs);
   }
 
   /** 模型名自带厂商前缀时直接命中，比如 deepseek-chat、qwen3-max、kimi-k2 */

@@ -108,7 +108,7 @@ public class ProxyService {
     }
     String model = extractModel(rawBody);
     // 先解析上游：模型不存在要在占用并发名额之前就报错，避免白占名额
-    UpstreamRouter.Target target = upstreamEnabled ? router.resolve(model) : null;
+    List<UpstreamRouter.Target> targets = upstreamEnabled ? router.resolveAll(model) : List.of();
     Optional<ModelRow> modelRow = catalog.findModel(model);
     if (upstreamEnabled && modelRow.isEmpty()) {
       throw new BizException("模型不存在：" + model, 400);
@@ -132,9 +132,6 @@ public class ProxyService {
     int inputTokens = estimateTokens(rawBody);
     int[] effectiveInput = {inputTokens};
     boolean anthropic = endpoint.endsWith("/messages");
-    boolean upstreamAnthropic = target != null && "anthropic".equalsIgnoreCase(target.type());
-    // 客户用 OpenAI SDK，上游是 Anthropic 官方：需要翻译请求与响应
-    boolean bridgeO2A = !anthropic && upstreamAnthropic;
     boolean stream = extractStream(rawBody);
 
     StreamingResponseBody body = out -> {
@@ -144,28 +141,9 @@ public class ProxyService {
       String status = "success";
       String errorCode = null;
       try {
-        if (!stream) {
-          // 非流式：一次性返回完整 JSON，SDK 的 create() 与 messages.create() 都走这里
-          if (target != null) {
-            String upstreamRequest = bridgeO2A
-                ? bridge.openaiToAnthropicRequest(rawBody, 4096)
-                : rawBody;
-            byte[] payload = fetchUpstreamOnce(
-                upstreamBody(upstreamRequest, model, false, target), target);
-            String text = new String(payload, StandardCharsets.UTF_8);
-            if (bridgeO2A) {
-              text = bridge.anthropicToOpenaiResponse(text, model);
-            }
-            int outTok = Math.max(matchInt(text, "output_tokens", "completion_tokens"), 1);
-            int inTok = matchInt(text, "input_tokens", "prompt_tokens");
-            if (inTok > 0) {
-              effectiveInput[0] = inTok;
-            }
-            ttfb[0] = System.currentTimeMillis() - start;
-            out.write(text.getBytes(StandardCharsets.UTF_8));
-            out.flush();
-            outputTokens = outTok;
-          } else {
+        if (targets.isEmpty()) {
+          // 没有任何上游配置：回内置 mock，仅用于本地联调与演示
+          if (!stream) {
             String reply = mockReply(model);
             int outTok = estimateTokens(reply);
             ttfb[0] = System.currentTimeMillis() - start;
@@ -173,22 +151,86 @@ public class ProxyService {
                 .getBytes(StandardCharsets.UTF_8));
             out.flush();
             outputTokens = outTok;
+          } else {
+            outputTokens = streamMock(endpoint, model, anthropic, inputTokens, out, ttfb, start);
           }
-        } else if (target != null && bridgeO2A) {
-          int[] tokens = streamUpstreamAnthropic(rawBody, model, target, out, ttfb, start);
-          outputTokens = tokens[1];
-          if (tokens[0] > 0) {
-            effectiveInput[0] = tokens[0];
+        } else if (!stream) {
+          // 非流式：按优先级逐条渠道尝试，任何一条成功即返回
+          boolean ok = false;
+          Exception last = null;
+          for (UpstreamRouter.Target t : targets) {
+            try {
+              boolean bridgeO2A = !anthropic && "anthropic".equalsIgnoreCase(t.type());
+              String upstreamRequest = bridgeO2A
+                  ? bridge.openaiToAnthropicRequest(rawBody, 4096)
+                  : rawBody;
+              byte[] payload = fetchUpstreamOnce(
+                  upstreamBody(upstreamRequest, model, false, t), t);
+              String text = new String(payload, StandardCharsets.UTF_8);
+              if (bridgeO2A) {
+                text = bridge.anthropicToOpenaiResponse(text, model);
+              }
+              int outTok = Math.max(matchInt(text, "output_tokens", "completion_tokens"), 1);
+              int inTok = matchInt(text, "input_tokens", "prompt_tokens");
+              ttfb[0] = System.currentTimeMillis() - start;
+              out.write(text.getBytes(StandardCharsets.UTF_8));
+              out.flush();
+              if (inTok > 0) {
+                effectiveInput[0] = inTok;
+              }
+              outputTokens = outTok;
+              router.mark(t.channelId(), true, null, null);
+              ok = true;
+              break;
+            } catch (Exception e) {
+              last = e;
+              router.mark(t.channelId(), false, e.getMessage(), null);
+              log.warn("渠道 [{}] 非流式失败，切下一条：{}", t.provider(), e.getMessage());
+            }
           }
-        } else if (target != null) {
-          UpstreamResult result = streamUpstream(endpoint,
-              upstreamBody(rawBody, model, true, target), model, target, out, ttfb, start);
-          outputTokens = result.outputTokens();
-          if (result.inputTokens() > 0) {
-            effectiveInput[0] = result.inputTokens();
+          if (!ok) {
+            throw last != null ? last : new IOException("没有可用上游渠道");
           }
         } else {
-          outputTokens = streamMock(endpoint, model, anthropic, inputTokens, out, ttfb, start);
+          // 流式：只在「一个字节都没写给客户端」时才允许切下一条渠道，避免内容重放
+          boolean ok = false;
+          Exception last = null;
+          for (UpstreamRouter.Target t : targets) {
+            CountingOutput counter = new CountingOutput(out);
+            try {
+              boolean bridgeO2A = !anthropic && "anthropic".equalsIgnoreCase(t.type());
+              ttfb[0] = 0;
+              if (bridgeO2A) {
+                int[] tokens = streamUpstreamAnthropic(rawBody, model, t, counter, ttfb, start);
+                outputTokens = tokens[1];
+                if (tokens[0] > 0) {
+                  effectiveInput[0] = tokens[0];
+                }
+              } else {
+                UpstreamResult result = streamUpstream(endpoint,
+                    upstreamBody(rawBody, model, true, t), model, t, counter, ttfb, start);
+                outputTokens = result.outputTokens();
+                if (result.inputTokens() > 0) {
+                  effectiveInput[0] = result.inputTokens();
+                }
+              }
+              router.mark(t.channelId(), true, null, null);
+              ok = true;
+              break;
+            } catch (Exception e) {
+              if (counter.count() > 0) {
+                // 已经开始回传内容，无法重放
+                ok = true;
+                throw e;
+              }
+              last = e;
+              router.mark(t.channelId(), false, e.getMessage(), null);
+              log.warn("渠道 [{}] 流式握手失败，切下一条：{}", t.provider(), e.getMessage());
+            }
+          }
+          if (!ok) {
+            throw last != null ? last : new IOException("没有可用上游渠道");
+          }
         }
       } catch (IOException clientGone) {
         status = "aborted";
@@ -227,6 +269,34 @@ public class ProxyService {
   }
 
   private record UpstreamResult(int inputTokens, int outputTokens) {}
+
+  /**
+   * 统计已经写给客户端的字节数：>0 说明响应已开始，
+   * 此时上游再失败就不能换渠道重放（会把内容吐两遍）。
+   */
+  private static final class CountingOutput extends java.io.FilterOutputStream {
+    private long n;
+
+    CountingOutput(OutputStream out) {
+      super(out);
+    }
+
+    long count() {
+      return n;
+    }
+
+    @Override
+    public void write(int b) throws IOException {
+      out.write(b);
+      n++;
+    }
+
+    @Override
+    public void write(byte[] b, int off, int len) throws IOException {
+      out.write(b, off, len);
+      n += len;
+    }
+  }
 
   /**
    * 转发前改写请求体：① 本地模型名换成该上游的真实模型名；② OpenAI 协议的流式请求补

@@ -28,6 +28,10 @@ server:
     enabled: false          # 流式响应不能压缩，否则 SSE 会被积攒
 
 token:
+  # 凭证加密主密钥：只在这里（环境变量）出现，绝不入库。
+  # 换掉它会导致库里所有上游密钥解不开，需要重新录入。
+  security:
+    secret-key: ${TOKEN_SECRET_KEY:${TOKEN_JWT_SECRET:token-dev-secret-change-me-at-least-32-bytes}}
   jwt:
     secret: ${TOKEN_JWT_SECRET:token-dev-secret-change-me-at-least-32-bytes}
     expire-hours: ${TOKEN_JWT_EXPIRE_HOURS:168}
