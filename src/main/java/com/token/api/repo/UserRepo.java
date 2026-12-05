@@ -65,6 +65,42 @@ public class UserRepo {
     return jdbc.queryForObject("SELECT id FROM users WHERE email = ?", Long.class, email);
   }
 
+  /** 按第三方身份查找（provider + subject） */
+  public Optional<UserRow> findByOAuth(String provider, String subject) {
+    List<UserRow> list = jdbc.query(
+        "SELECT * FROM users WHERE oauth_provider = ? AND oauth_subject = ?", MAPPER, provider, subject);
+    return list.stream().findFirst();
+  }
+
+  /** 创建纯 OAuth 用户（无本地密码） */
+  public long insertOAuth(String email, String nickname, String provider, String subject,
+                          String avatarUrl, String referralCode) {
+    jdbc.update("""
+        INSERT INTO users (email, password_hash, nickname, referral_code, balance, concurrency,
+                           oauth_provider, oauth_subject, avatar_url, last_login_at)
+        VALUES (?, '', ?, ?, 0, 10, ?, ?, ?, CURRENT_TIMESTAMP)
+        """, email, nickname, referralCode, provider, subject, avatarUrl);
+    return jdbc.queryForObject("SELECT id FROM users WHERE email = ?", Long.class, email);
+  }
+
+  /** 把已有邮箱账号绑定到第三方身份 */
+  public void bindOAuth(long id, String provider, String subject, String avatarUrl) {
+    jdbc.update("""
+        UPDATE users SET oauth_provider = ?, oauth_subject = ?, avatar_url = ? WHERE id = ?
+        """, provider, subject, avatarUrl, id);
+  }
+
+  public void touchLogin(long id) {
+    jdbc.update("UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE id = ?", id);
+  }
+
+  /** 社交注册赠送额度（走账本，与邀请奖励同口径） */
+  public void creditSignupBonus(long userId, java.math.BigDecimal amount, String note) {
+    addBalance(userId, amount);
+    java.math.BigDecimal after = balanceOf(userId);
+    insertLedger(userId, "signup_bonus", amount, after, null, note);
+  }
+
   public void updateNickname(long id, String nickname) {
     jdbc.update("UPDATE users SET nickname = ? WHERE id = ?", nickname, id);
   }

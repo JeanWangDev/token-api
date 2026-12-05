@@ -49,31 +49,23 @@ public class ProxyService {
   private final UsageRepo usage;
   private final CatalogRepo catalog;
   private final ConcurrencyGate gate;
+  private final AnthropicBridge bridge;
 
   @Value("${token.upstream.enabled:false}")
   private boolean upstreamEnabled;
-  @Value("${token.upstream.type:openai}")
-  private String upstreamType;
-  @Value("${token.upstream.base-url:https://api.openai.com}")
-  private String upstreamBase;
-  @Value("${token.upstream.api-key:}")
-  private String upstreamKey;
-  @Value("${token.upstream.default-model:gpt-4o-mini}")
+  @Value("${token.upstream.default-model:deepseek-chat}")
   private String defaultModel;
-  @Value("${token.upstream.connect-timeout-ms:5000}")
-  private long connectTimeoutMs;
   @Value("${token.upstream.read-timeout-ms:600000}")
   private long readTimeoutMs;
-  /** 本地模型名=上游模型名，逗号分隔。接 OpenRouter 这类带厂商前缀的上游时需要 */
-  @Value("${token.upstream.model-map:}")
-  private String modelMapRaw;
 
-  private final java.util.Map<String, String> modelAlias = new java.util.concurrent.ConcurrentHashMap<>();
+  /** 多上游路由：一个请求该发往哪个渠道、上游模型叫什么 */
+  private final UpstreamRouter router;
 
   private final HttpClient http;
 
   public ProxyService(ObjectMapper mapper, KeyRepo keys, UserRepo users, UsageRepo usage,
-                      CatalogRepo catalog, ConcurrencyGate gate,
+                      CatalogRepo catalog, ConcurrencyGate gate, AnthropicBridge bridge,
+                      UpstreamRouter router,
                       @Value("${token.upstream.connect-timeout-ms:5000}") long connectTimeoutMs) {
     this.mapper = mapper;
     this.keys = keys;
@@ -81,6 +73,8 @@ public class ProxyService {
     this.usage = usage;
     this.catalog = catalog;
     this.gate = gate;
+    this.bridge = bridge;
+    this.router = router;
     this.http = HttpClient.newBuilder()
         .connectTimeout(Duration.ofMillis(connectTimeoutMs))
         .version(HttpClient.Version.HTTP_1_1)
@@ -117,20 +111,31 @@ public class ProxyService {
     }
 
     String model = extractModel(rawBody);
+    // 先解析上游：配置缺失要在占用并发名额、写响应之前就明确报错
+    UpstreamRouter.Target target = upstreamEnabled ? router.resolve(model) : null;
     Optional<ModelRow> modelRow = catalog.findModel(model);
     if (upstreamEnabled && modelRow.isEmpty()) {
-      gate.release(ctx.tokenId(), ctx.concurrency());
       throw new BizException("模型不存在：" + model, 400);
+    }
+    if (!gate.tryAcquire(ctx.tokenId(), ctx.concurrency())) {
+      throw new BizException("并发超限，请稍后重试", 429);
     }
 
     BigDecimal inputPrice = modelRow.map(ModelRow::inputPrice).orElse(new BigDecimal("3"));
     BigDecimal outputPrice = modelRow.map(ModelRow::outputPrice).orElse(new BigDecimal("15"));
-    BigDecimal ratio = ctx.ratio() == null ? BigDecimal.ONE : ctx.ratio();
+    // 价格由模型所属分组的倍率决定（客户看到的价格 = 实际扣费价格）；
+    // 密钥分组只用于并发与权限，不再参与计价，避免「页面显示 3 折、实际扣全款」
+    BigDecimal ratio = modelRow.map(ModelRow::ratio)
+        .filter(r -> r != null && r.signum() > 0)
+        .orElse(ctx.ratio() == null ? BigDecimal.ONE : ctx.ratio());
 
     String requestId = "req_" + Crypto.randomOrderNo();
     int inputTokens = estimateTokens(rawBody);
     int[] effectiveInput = {inputTokens};
     boolean anthropic = endpoint.endsWith("/messages");
+    boolean upstreamAnthropic = target != null && "anthropic".equalsIgnoreCase(target.type());
+    // 客户用 OpenAI SDK，上游是 Anthropic 官方：需要翻译请求与响应
+    boolean bridgeO2A = !anthropic && upstreamAnthropic;
     boolean stream = extractStream(rawBody);
 
     StreamingResponseBody body = out -> {
@@ -142,16 +147,23 @@ public class ProxyService {
       try {
         if (!stream) {
           // 非流式：一次性返回完整 JSON，SDK 的 create() 与 messages.create() 都走这里
-          if (upstreamEnabled) {
-            byte[] payload = fetchUpstreamOnce(upstreamBody(rawBody, model, false));
+          if (target != null) {
+            String upstreamRequest = bridgeO2A
+                ? bridge.openaiToAnthropicRequest(rawBody, 4096)
+                : rawBody;
+            byte[] payload = fetchUpstreamOnce(
+                upstreamBody(upstreamRequest, model, false, target), target);
             String text = new String(payload, StandardCharsets.UTF_8);
+            if (bridgeO2A) {
+              text = bridge.anthropicToOpenaiResponse(text, model);
+            }
             int outTok = Math.max(matchInt(text, "output_tokens", "completion_tokens"), 1);
             int inTok = matchInt(text, "input_tokens", "prompt_tokens");
             if (inTok > 0) {
               effectiveInput[0] = inTok;
             }
             ttfb[0] = System.currentTimeMillis() - start;
-            out.write(payload);
+            out.write(text.getBytes(StandardCharsets.UTF_8));
             out.flush();
             outputTokens = outTok;
           } else {
@@ -163,8 +175,15 @@ public class ProxyService {
             out.flush();
             outputTokens = outTok;
           }
-        } else if (upstreamEnabled) {
-          UpstreamResult result = streamUpstream(endpoint, upstreamBody(rawBody, model, true), model, out, ttfb, start);
+        } else if (target != null && bridgeO2A) {
+          int[] tokens = streamUpstreamAnthropic(rawBody, model, target, out, ttfb, start);
+          outputTokens = tokens[1];
+          if (tokens[0] > 0) {
+            effectiveInput[0] = tokens[0];
+          }
+        } else if (target != null) {
+          UpstreamResult result = streamUpstream(endpoint,
+              upstreamBody(rawBody, model, true, target), model, target, out, ttfb, start);
           outputTokens = result.outputTokens();
           if (result.inputTokens() > 0) {
             effectiveInput[0] = result.inputTokens();
@@ -205,37 +224,21 @@ public class ProxyService {
 
   private record UpstreamResult(int inputTokens, int outputTokens) {}
 
-  /** @Value 在构造之后才注入，映射必须在这里解析，不能放构造里 */
-  @jakarta.annotation.PostConstruct
-  void initModelAlias() {
-    modelAlias.clear();
-    if (modelMapRaw == null || modelMapRaw.isBlank()) {
-      return;
-    }
-    for (String pair : modelMapRaw.split(",")) {
-      int idx = pair.indexOf('=');
-      if (idx > 0) {
-        modelAlias.put(pair.substring(0, idx).trim(), pair.substring(idx + 1).trim());
-      }
-    }
-    log.info("上游模型映射已加载 {} 条：{}", modelAlias.size(), modelAlias);
-  }
-
   /**
-   * 转发前改写请求体：① 本地模型名映射成上游模型名（OpenRouter 这类需要厂商前缀）；
-   * ② OpenAI 协议的流式请求补上 include_usage，否则拿不到真实 token 数、只能估算扣费。
+   * 转发前改写请求体：① 本地模型名换成该上游的真实模型名；② OpenAI 协议的流式请求补
+   * include_usage，否则拿不到真实 token 数、只能估算扣费。
    */
-  private String upstreamBody(String rawBody, String localModel, boolean stream) {
-    String target = modelAlias.get(localModel);
-    boolean needUsage = stream && !"anthropic".equalsIgnoreCase(upstreamType);
-    if (target == null && !needUsage) {
+  private String upstreamBody(String rawBody, String localModel, boolean stream,
+                              UpstreamRouter.Target target) {
+    boolean needUsage = stream && !"anthropic".equalsIgnoreCase(target.type());
+    if (target.model() == null && !needUsage) {
       return rawBody;
     }
     try {
       com.fasterxml.jackson.databind.node.ObjectNode node =
           (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(rawBody);
-      if (target != null) {
-        node.put("model", target);
+      if (target.model() != null) {
+        node.put("model", target.model());
       }
       if (needUsage && node.get("stream_options") == null) {
         com.fasterxml.jackson.databind.node.ObjectNode opts = node.putObject("stream_options");
@@ -353,53 +356,71 @@ public class ProxyService {
   }
 
   /** 非流式上游调用：直接取完整响应体 */
-  private byte[] fetchUpstreamOnce(String rawBody) throws Exception {
-    String path = upstreamType.equalsIgnoreCase("anthropic") ? "/v1/messages" : "/v1/chat/completions";
-    String target = upstreamBase.endsWith("/")
-        ? upstreamBase.substring(0, upstreamBase.length() - 1) + path
-        : upstreamBase + path;
-    HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(target))
+  private byte[] fetchUpstreamOnce(String rawBody, UpstreamRouter.Target target) throws Exception {
+    HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(target.baseUrl() + target.path()))
         .timeout(Duration.ofMillis(readTimeoutMs))
         .header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofString(rawBody, StandardCharsets.UTF_8));
-    if (upstreamType.equalsIgnoreCase("anthropic")) {
-      builder.header("x-api-key", upstreamKey).header("anthropic-version", "2023-06-01");
+    if ("anthropic".equalsIgnoreCase(target.type())) {
+      builder.header("x-api-key", target.apiKey()).header("anthropic-version", "2023-06-01");
     } else {
-      builder.header("Authorization", "Bearer " + upstreamKey);
+      builder.header("Authorization", "Bearer " + target.apiKey());
     }
     HttpResponse<byte[]> response = http.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
     if (response.statusCode() >= 400) {
-      throw new IOException("上游返回 " + response.statusCode() + ": "
+      throw new IOException("上游 " + target.provider() + " 返回 " + response.statusCode() + ": "
           + new String(response.body(), StandardCharsets.UTF_8));
     }
     return response.body();
   }
 
+  /** 客户端 OpenAI 协议 → 上游 Anthropic 协议（流式），边读边翻译 */
+  private int[] streamUpstreamAnthropic(String rawBody, String model, UpstreamRouter.Target target,
+                                        OutputStream out, long[] ttfb, long start) throws Exception {
+    String upstreamRequest = upstreamBody(bridge.openaiToAnthropicRequest(rawBody, 4096), model, true, target);
+    return streamAnthropicOnce(upstreamRequest, model, target, out, ttfb, start);
+  }
+
+  private int[] streamAnthropicOnce(String rawBody, String model, UpstreamRouter.Target target,
+                                    OutputStream out, long[] ttfb, long start) throws Exception {
+    HttpRequest request = HttpRequest.newBuilder(URI.create(target.baseUrl() + target.path()))
+        .timeout(Duration.ofMillis(readTimeoutMs))
+        .header("Content-Type", "application/json")
+        .header("Accept", "text/event-stream")
+        .header("x-api-key", target.apiKey())
+        .header("anthropic-version", "2023-06-01")
+        .POST(HttpRequest.BodyPublishers.ofString(rawBody, StandardCharsets.UTF_8))
+        .build();
+    HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+    if (response.statusCode() >= 400) {
+      String errorBody = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
+      throw new IOException("上游 " + target.provider() + " 返回 " + response.statusCode() + ": " + errorBody);
+    }
+    ttfb[0] = System.currentTimeMillis() - start;
+    return bridge.streamAnthropicToOpenai(response.body(), out, model, ttfb);
+  }
+
   // ───────────────────────── 真实上游 ─────────────────────────
 
   private UpstreamResult streamUpstream(String endpoint, String rawBody, String model,
+                                        UpstreamRouter.Target target,
                                         OutputStream out, long[] ttfb, long start) throws Exception {
-    String path = upstreamType.equalsIgnoreCase("anthropic") ? "/v1/messages" : "/v1/chat/completions";
-    String target = upstreamBase.endsWith("/")
-        ? upstreamBase.substring(0, upstreamBase.length() - 1) + path
-        : upstreamBase + path;
-
-    HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(target))
+    HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(target.baseUrl() + target.path()))
         .timeout(Duration.ofMillis(readTimeoutMs))
         .header("Content-Type", "application/json")
         .header("Accept", "text/event-stream")
         .POST(HttpRequest.BodyPublishers.ofString(rawBody, StandardCharsets.UTF_8));
-    if (upstreamType.equalsIgnoreCase("anthropic")) {
-      builder.header("x-api-key", upstreamKey).header("anthropic-version", "2023-06-01");
+    if ("anthropic".equalsIgnoreCase(target.type())) {
+      builder.header("x-api-key", target.apiKey()).header("anthropic-version", "2023-06-01");
     } else {
-      builder.header("Authorization", "Bearer " + upstreamKey);
+      builder.header("Authorization", "Bearer " + target.apiKey());
     }
 
     HttpResponse<InputStream> response = http.send(builder.build(),
         HttpResponse.BodyHandlers.ofInputStream());
     if (response.statusCode() >= 400) {
       String errorBody = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
-      throw new IOException("上游返回 " + response.statusCode() + ": " + errorBody);
+      throw new IOException("上游 " + target.provider() + " 返回 " + response.statusCode() + ": " + errorBody);
     }
 
     StringBuilder captured = new StringBuilder();

@@ -31,18 +31,52 @@ token:
   jwt:
     secret: ${TOKEN_JWT_SECRET:token-dev-secret-change-me-at-least-32-bytes}
     expire-hours: ${TOKEN_JWT_EXPIRE_HOURS:168}
+  oauth:
+    # 前端 / 后端的对外地址，OAuth 回调后跳回前端
+    web-origin: ${TOKEN_WEB_ORIGIN:http://localhost:3000}
+    api-origin: ${TOKEN_API_ORIGIN:http://localhost:8080}
+    google:
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+      # 留空则自动用 api-origin + /api/auth/oauth/google/callback
+      redirect-uri: ${GOOGLE_REDIRECT_URI:}
   cors:
     allowed-origins: ${TOKEN_CORS_ORIGINS:http://127.0.0.1:3000,http://localhost:3000}
   # 上游渠道。enabled=false 时走内置 mock 上游，用于本地联调与演示
+  # 多上游按模型路由：routes 写「对外模型名=provider[:上游模型名]」
+  # 只填了某个 provider 的 API Key 也能直接命中（模型名以 provider 名开头即可）
   upstream:
     enabled: ${TOKEN_UPSTREAM_ENABLED:false}
-    type: ${TOKEN_UPSTREAM_TYPE:openai}     # openai | anthropic
-    base-url: ${TOKEN_UPSTREAM_BASE_URL:https://api.openai.com}
-    api-key: ${TOKEN_UPSTREAM_API_KEY:}
-    default-model: ${TOKEN_UPSTREAM_MODEL:gpt-4o-mini}
-    model-map: ${TOKEN_UPSTREAM_MODEL_MAP:}
+    default-model: ${TOKEN_UPSTREAM_MODEL:deepseek-chat}
+    routes: ${TOKEN_UPSTREAM_ROUTES:}
     connect-timeout-ms: 5000
     read-timeout-ms: 600000
+    # 兼容旧版单上游（providers 全部为空时才生效）
+    type: ${TOKEN_UPSTREAM_TYPE:openai}
+    base-url: ${TOKEN_UPSTREAM_BASE_URL:}
+    api-key: ${TOKEN_UPSTREAM_API_KEY:}
+    model-map: ${TOKEN_UPSTREAM_MODEL_MAP:}
+    providers:
+      deepseek:
+        type: openai
+        base-url: ${TOKEN_DEEPSEEK_BASE_URL:https://api.deepseek.com/v1}
+        api-key: ${TOKEN_DEEPSEEK_API_KEY:}
+      qwen:
+        type: openai
+        base-url: ${TOKEN_QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+        api-key: ${TOKEN_QWEN_API_KEY:}
+      kimi:
+        type: openai
+        base-url: ${TOKEN_KIMI_BASE_URL:https://api.moonshot.cn/v1}
+        api-key: ${TOKEN_KIMI_API_KEY:}
+      zhipu:
+        type: openai
+        base-url: ${TOKEN_ZHIPU_BASE_URL:https://open.bigmodel.cn/api/paas/v4}
+        api-key: ${TOKEN_ZHIPU_API_KEY:}
+      openrouter:
+        type: openai
+        base-url: ${TOKEN_OPENROUTER_BASE_URL:https://openrouter.ai/api/v1}
+        api-key: ${TOKEN_OPENROUTER_API_KEY:}
 
   # 支付通道。mock=本地联调（无需资质）；aggpay=聚合支付；usdt=链上转账
   pay:

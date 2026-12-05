@@ -34,9 +34,9 @@ public class DataInitializer implements CommandLineRunner {
     }
     log.info("初始化演示数据…");
 
-    jdbc.update("INSERT INTO model_groups (id, name, ratio, description, concurrency) VALUES (1,'官方直转',1.0000,'官方渠道，稳定性最高',10)");
-    jdbc.update("INSERT INTO model_groups (id, name, ratio, description, concurrency) VALUES (2,'特价渠道',0.4500,'云厂商渠道，价格更低',20)");
-    jdbc.update("INSERT INTO model_groups (id, name, ratio, description, concurrency) VALUES (3,'国产模型',0.3000,'国产模型专用通道',10)");
+    jdbc.update("INSERT INTO model_groups (id, name, ratio, description, concurrency) VALUES (1,'官方直转',1.8000,'官方渠道，稳定性最高',10)");
+    jdbc.update("INSERT INTO model_groups (id, name, ratio, description, concurrency) VALUES (2,'特价渠道',1.6000,'云厂商渠道，价格更低',20)");
+    jdbc.update("INSERT INTO model_groups (id, name, ratio, description, concurrency) VALUES (3,'国产模型',1.4500,'国产模型专用通道，走量款',10)");
 
     seedModels();
 
@@ -83,7 +83,12 @@ public class DataInitializer implements CommandLineRunner {
     jdbc.update("""
         INSERT INTO channels (name, type, base_url, region, models, weight, priority, status, health_score)
         VALUES ('DeepSeek 官方', 'openai', 'https://api.deepseek.com', 'cn',
-                'deepseek-chat,deepseek-reasoner', 80, 2, 'active', 99.9)
+                'deepseek-flash,deepseek-v4-pro', 80, 2, 'active', 99.9)
+        """);
+    jdbc.update("""
+        INSERT INTO channels (name, type, base_url, region, models, weight, priority, status, health_score)
+        VALUES ('阿里百炼', 'openai', 'https://ws-qvovx01pwjo151ij.cn-beijing.maas.aliyuncs.com', 'cn-beijing',
+                'qwen4-max,qwen3.8-max,qwen3.8-flash', 80, 2, 'active', 99.9)
         """);
 
     log.info("演示数据初始化完成：demo@token.local / demo123456，密钥 sk-demo-0000000000000000000000000000");
@@ -109,28 +114,37 @@ public class DataInitializer implements CommandLineRunner {
 
   private void seedModels() {
     record M(String name, String vendor, int group, double in, double out, double cache,
-             int ctx, String endpoints, String desc) {}
+             int ctx, String endpoints, String desc, boolean enabled) {}
+    // enabled=false 的模型在广场里标「即将上线」，点进去也不会给客户 502
     List<M> models = List.of(
-        new M("claude-sonnet-4-5", "Anthropic", 1, 3, 15, 0.3, 200000, "anthropic,openai", "均衡能力与成本，主力对话模型"),
-        new M("claude-haiku-4-5", "Anthropic", 1, 0.8, 4, 0.08, 200000, "anthropic,openai", "低延迟轻量模型"),
-        new M("claude-opus-4-5", "Anthropic", 1, 15, 75, 1.5, 200000, "anthropic,openai", "复杂推理与长任务"),
-        new M("gpt-4o", "OpenAI", 1, 2.5, 10, 1.25, 128000, "openai", "多模态通用模型"),
-        new M("gpt-4o-mini", "OpenAI", 1, 0.15, 0.6, 0.075, 128000, "openai", "高性价比小模型"),
-        new M("o4-mini", "OpenAI", 1, 1.1, 4.4, 0.275, 200000, "openai,openai-response", "推理模型，适合数学与代码"),
-        new M("gemini-2.5-pro", "Google", 2, 1.25, 10, 0.31, 1000000, "openai", "超长上下文理解"),
-        new M("gemini-2.5-flash", "Google", 2, 0.3, 2.5, 0.075, 1000000, "openai", "高速轻量，适合批处理"),
-        new M("deepseek-chat", "DeepSeek", 3, 0.27, 1.1, 0.07, 128000, "openai", "国产通用模型"),
-        new M("deepseek-reasoner", "DeepSeek", 3, 0.55, 2.19, 0.14, 128000, "openai", "国产推理模型"),
-        new M("kimi-k2", "Moonshot", 3, 0.6, 2.4, 0.15, 256000, "openai", "长文本处理能力强"),
-        new M("qwen3-max", "Alibaba", 3, 0.5, 2, 0.12, 128000, "openai", "中文场景优化"));
+        // ── 已接通上游：DeepSeek 官方（美元计价，取高峰价为成本基准）──
+        new M("deepseek-flash", "DeepSeek", 3, 0.30, 1.20, 0.006, 1048576, "openai,anthropic", "V4.1 轻量版，1M 上下文，支持图片", true),
+        new M("deepseek-v4-pro", "DeepSeek", 3, 1.32, 3.96, 0.044, 1048576, "openai,anthropic", "V4 Pro，复杂推理与长任务", true),
+        new M("deepseek-chat", "DeepSeek", 3, 0.30, 1.20, 0.006, 1048576, "openai,anthropic", "兼容别名，实际路由到 deepseek-flash", true),
+        new M("deepseek-reasoner", "DeepSeek", 3, 1.32, 3.96, 0.044, 1048576, "openai,anthropic", "兼容别名，实际路由到 deepseek-v4-pro", true),
+        // ── 已接通上游：阿里百炼（人民币官方价 ÷7.1 折美元）──
+        new M("qwen4-max", "Alibaba", 3, 1.4085, 4.2254, 0.0704, 1048576, "openai,anthropic", "通义旗舰，复杂推理与编程", true),
+        new M("qwen3.8-max", "Alibaba", 3, 1.6901, 5.0704, 0.1690, 262144, "openai,anthropic", "通义 3.8 旗舰", true),
+        new M("qwen3.8-flash", "Alibaba", 3, 0.1127, 0.3803, 0.0141, 1048576, "openai,anthropic", "快速低成本，适合高并发与批量", true),
+        // ── 未接通上游：先上架占位，enabled=false ──
+        new M("claude-sonnet-4-5", "Anthropic", 1, 3, 15, 0.3, 200000, "anthropic,openai", "均衡能力与成本，主力对话模型", false),
+        new M("claude-haiku-4-5", "Anthropic", 1, 0.8, 4, 0.08, 200000, "anthropic,openai", "低延迟轻量模型", false),
+        new M("claude-opus-4-5", "Anthropic", 1, 15, 75, 1.5, 200000, "anthropic,openai", "复杂推理与长任务", false),
+        new M("gpt-4o", "OpenAI", 1, 2.5, 10, 1.25, 128000, "openai", "多模态通用模型", false),
+        new M("gpt-4o-mini", "OpenAI", 1, 0.15, 0.6, 0.075, 128000, "openai", "高性价比小模型", false),
+        new M("o4-mini", "OpenAI", 1, 1.1, 4.4, 0.275, 200000, "openai,openai-response", "推理模型，适合数学与代码", false),
+        new M("gemini-2.5-pro", "Google", 2, 1.25, 10, 0.31, 1000000, "openai", "超长上下文理解", false),
+        new M("gemini-2.5-flash", "Google", 2, 0.3, 2.5, 0.075, 1000000, "openai", "高速轻量，适合批处理", false),
+        new M("kimi-k3.1-pro", "Moonshot", 3, 0.6, 2.4, 0.15, 256000, "openai", "长文本处理能力强", false));
 
     for (M m : models) {
       jdbc.update("""
           INSERT INTO model_catalog (name, vendor, group_id, input_price, output_price, cache_price,
             context_limit, endpoints, description, enabled)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           """, m.name(), m.vendor(), m.group(), BigDecimal.valueOf(m.in()),
-          BigDecimal.valueOf(m.out()), BigDecimal.valueOf(m.cache()), m.ctx(), m.endpoints(), m.desc());
+          BigDecimal.valueOf(m.out()), BigDecimal.valueOf(m.cache()), m.ctx(), m.endpoints(),
+          m.desc(), m.enabled() ? 1 : 0);
     }
   }
 }

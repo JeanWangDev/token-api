@@ -102,6 +102,11 @@ public class AuthService {
     users.insertLedger(userId, type, amount, after, null, note);
   }
 
+  /** 供 OAuth 等外部登录方式复用：签发本站 JWT 会话 */
+  public Map<String, Object> sessionFor(long userId) {
+    return session(userId);
+  }
+
   private Map<String, Object> session(long userId) {
     UserRow user = me(userId);
     Map<String, Object> payload = new LinkedHashMap<>();

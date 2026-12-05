@@ -1,6 +1,8 @@
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/TokenApiApplication.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/auth/AuthController.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/auth/AuthService.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/auth/GoogleOAuthController.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/auth/GoogleOAuthService.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/auth/JwtAuthFilter.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/auth/JwtService.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/auth/LoginUser.java
@@ -15,9 +17,12 @@
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/config/DataInitializer.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/config/SecurityConfig.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/dashboard/DashboardController.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/gateway/AnthropicBridge.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/gateway/ConcurrencyGate.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/gateway/ProxyController.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/gateway/ProxyService.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/gateway/UpstreamProperties.java
+/Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/gateway/UpstreamRouter.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/keys/KeyController.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/keys/KeyService.java
 /Users/wangyongjian/Documents/project/token/token-api/src/main/java/com/token/api/model/Dtos.java
