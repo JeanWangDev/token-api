@@ -88,7 +88,7 @@ token:
     notify-base: ${TOKEN_PAY_NOTIFY_BASE:http://127.0.0.1:8080}
     order-ttl-minutes: ${TOKEN_PAY_ORDER_TTL_MINUTES:30}
     # CNY/USD 汇率：充值金额折算成美元额度
-    rate: ${TOKEN_PAY_RATE:7.1}
+    rate: ${TOKEN_PAY_RATE:7}
     min-amount-cny: ${TOKEN_PAY_MIN_AMOUNT_CNY:1}
     max-amount-cny: ${TOKEN_PAY_MAX_AMOUNT_CNY:50000}
     aggpay:

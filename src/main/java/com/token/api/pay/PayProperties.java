@@ -29,7 +29,7 @@ public class PayProperties {
   private BigDecimal maxAmountCny = new BigDecimal("50000");
 
   /** CNY/USD 汇率：充值金额换算成美元额度，也用于展示套餐折算 */
-  private BigDecimal rate = new BigDecimal("7.1");
+  private BigDecimal rate = new BigDecimal("7");
 
   private final Aggpay aggpay = new Aggpay();
 
