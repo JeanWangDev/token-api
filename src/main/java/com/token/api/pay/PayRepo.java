@@ -2,6 +2,7 @@ package com.token.api.pay;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -77,6 +78,49 @@ public class PayRepo {
   public List<PayOrder> list(long userId, int limit) {
     return jdbc.query(SELECT + " WHERE o.user_id = ? ORDER BY o.id DESC LIMIT ?",
         MAPPER, userId, limit);
+  }
+
+  /** 管理员全站订单：按状态过滤 + 订单号/用户邮箱关键字 */
+  private static final String SELECT_ADMIN = """
+      SELECT o.*, COALESCE(p.name, '自定义充值') AS package_name
+      FROM orders o
+      LEFT JOIN recharge_packages p ON p.id = o.package_id
+      JOIN users u ON u.id = o.user_id
+      """;
+
+  public List<PayOrder> adminList(String status, String q, int offset, int limit) {
+    List<Object> args = new ArrayList<>();
+    String where = adminWhere(status, q, args);
+    args.add(limit);
+    args.add(offset);
+    return jdbc.query(SELECT_ADMIN + where + " ORDER BY o.id DESC LIMIT ? OFFSET ?",
+        MAPPER, args.toArray());
+  }
+
+  public long adminCount(String status, String q) {
+    List<Object> args = new ArrayList<>();
+    String where = adminWhere(status, q, args);
+    Long n = jdbc.queryForObject(
+        "SELECT COUNT(*) FROM orders o JOIN users u ON u.id = o.user_id " + where,
+        Long.class, args.toArray());
+    return n == null ? 0 : n;
+  }
+
+  private static String adminWhere(String status, String q, List<Object> args) {
+    StringBuilder sb = new StringBuilder(
+        " WHERE 1=1");
+    if (status != null && !status.isBlank() && !"all".equalsIgnoreCase(status)) {
+      sb.append(" AND o.status = ?");
+      args.add(status);
+    }
+    if (q != null && !q.isBlank()) {
+      sb.append(" AND (o.order_no LIKE ? OR u.email LIKE ? OR o.trade_no LIKE ?)");
+      String like = "%" + q.trim() + "%";
+      args.add(like);
+      args.add(like);
+      args.add(like);
+    }
+    return sb.toString();
   }
 
   public void insert(String orderNo, long userId, Long packageId, BigDecimal amountCny,

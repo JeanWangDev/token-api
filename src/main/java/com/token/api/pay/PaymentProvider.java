@@ -16,7 +16,7 @@ import java.util.Map;
  */
 public interface PaymentProvider {
 
-  /** 通道标识：mock / aggpay / usdt */
+  /** 通道标识：aggpay（目前唯一通道） */
   String channel();
 
   /** 展示名 */

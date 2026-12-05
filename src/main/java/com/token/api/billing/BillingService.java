@@ -41,7 +41,7 @@ public class BillingService {
   public Map<String, Object> createOrder(long userId, long packageId, String payMethod) {
     PackageRow pkg = billing.findPackage(packageId)
         .orElseThrow(() -> new BizException("套餐不存在或已下架"));
-    String method = (payMethod == null || payMethod.isBlank()) ? "usdt" : payMethod;
+    String method = (payMethod == null || payMethod.isBlank()) ? "aggpay" : payMethod;
     String orderNo = Crypto.randomOrderNo();
     billing.createOrder(orderNo, userId, pkg, method);
     Map<String, Object> payload = new LinkedHashMap<>();

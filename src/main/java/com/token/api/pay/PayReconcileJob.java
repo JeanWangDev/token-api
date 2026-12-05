@@ -36,7 +36,7 @@ public class PayReconcileJob {
 
       List<PayRepo.PayOrder> pending = payService.pendingFor(2, 30);
       for (PayRepo.PayOrder order : pending) {
-        if (order.channel() == null || "mock".equals(order.channel())) {
+        if (order.channel() == null) {
           continue;
         }
         try {

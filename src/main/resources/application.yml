@@ -82,11 +82,13 @@ token:
         base-url: ${TOKEN_OPENROUTER_BASE_URL:https://openrouter.ai/api/v1}
         api-key: ${TOKEN_OPENROUTER_API_KEY:}
 
-  # 支付通道。mock=本地联调（无需资质）；aggpay=聚合支付；usdt=链上转账
+  # 支付通道：只保留 aggpay（聚合支付/支付宝/微信）。模拟支付与 USDT 已下线
   pay:
-    channel: ${TOKEN_PAY_CHANNEL:mock}
+    channel: ${TOKEN_PAY_CHANNEL:aggpay}
     notify-base: ${TOKEN_PAY_NOTIFY_BASE:http://127.0.0.1:8080}
     order-ttl-minutes: ${TOKEN_PAY_ORDER_TTL_MINUTES:30}
+    # CNY/USD 汇率：充值金额折算成美元额度
+    rate: ${TOKEN_PAY_RATE:7.1}
     min-amount-cny: ${TOKEN_PAY_MIN_AMOUNT_CNY:1}
     max-amount-cny: ${TOKEN_PAY_MAX_AMOUNT_CNY:50000}
     aggpay:
@@ -99,11 +101,6 @@ token:
       refund-path: ${TOKEN_PAY_AGGPAY_REFUND_PATH:}
       sign-type: ${TOKEN_PAY_AGGPAY_SIGN_TYPE:HMAC-SHA256}
       amount-unit: ${TOKEN_PAY_AGGPAY_AMOUNT_UNIT:yuan}
-    usdt:
-      address: ${TOKEN_PAY_USDT_ADDRESS:}
-      network: ${TOKEN_PAY_USDT_NETWORK:TRC20}
-      rate: ${TOKEN_PAY_USDT_RATE:7.1}
-
 logging:
   level:
     root: INFO

@@ -72,11 +72,9 @@ public class PayService {
     Map<String, Object> payload = new LinkedHashMap<>();
     payload.put("methods", methods());
     payload.put("defaultChannel", props.getChannel());
-    payload.put("rate", props.getUsdt().getRate());
+    payload.put("rate", props.getRate());
     payload.put("minAmountCny", props.getMinAmountCny());
     payload.put("maxAmountCny", props.getMaxAmountCny());
-    payload.put("usdtAddress", props.getUsdt().configured() ? props.getUsdt().getAddress() : null);
-    payload.put("usdtNetwork", props.getUsdt().getNetwork());
     payload.put("orderTtlMinutes", props.getOrderTtlMinutes());
     return payload;
   }
@@ -109,7 +107,7 @@ public class PayService {
       if (amount.compareTo(props.getMaxAmountCny()) > 0) {
         throw new BizException("单笔充值不能超过 ¥" + props.getMaxAmountCny().toPlainString());
       }
-      credit = amount.divide(props.getUsdt().getRate(), 2, RoundingMode.HALF_UP);
+      credit = amount.divide(props.getRate(), 2, RoundingMode.HALF_UP);
       subject = "API 余额充值";
     }
 
@@ -126,7 +124,7 @@ public class PayService {
     LocalDateTime expiredAt = LocalDateTime.now().plusMinutes(props.getOrderTtlMinutes());
     repo.insert(orderNo, userId, pkgId, amount, credit, channel, channel, expiredAt);
 
-    BigDecimal amountUsdt = amount.divide(props.getUsdt().getRate(), 2, RoundingMode.HALF_UP);
+    BigDecimal amountUsdt = amount.divide(props.getRate(), 2, RoundingMode.HALF_UP);
     String notifyUrl = trimSlash(props.getNotifyBase()) + "/api/pay/notify/" + channel;
 
     PaymentProvider.PayOrder payOrder;
@@ -154,7 +152,6 @@ public class PayService {
     }
     return switch (payMethod.toLowerCase()) {
       case "alipay", "wechat", "wxpay", "aggpay", "unionpay" -> "aggpay";
-      case "usdt", "crypto" -> "usdt";
       default -> payMethod.toLowerCase();
     };
   }
@@ -164,7 +161,7 @@ public class PayService {
   public Map<String, Object> detail(long userId, String orderNo) {
     PayRepo.PayOrder order = repo.find(userId, orderNo)
         .orElseThrow(() -> BizException.notFound("订单不存在"));
-    BigDecimal rate = props.getUsdt().getRate();
+    BigDecimal rate = props.getRate();
     Map<String, Object> payload = orderPayload(order,
         order.amountCny().divide(rate, 2, RoundingMode.HALF_UP), null);
     payload.put("balance", users.balanceOf(userId));
@@ -172,7 +169,7 @@ public class PayService {
   }
 
   public List<Map<String, Object>> orders(long userId, int limit) {
-    BigDecimal rate = props.getUsdt().getRate();
+    BigDecimal rate = props.getRate();
     return repo.list(userId, limit).stream()
         .map(o -> orderPayload(o, o.amountCny().divide(rate, 2, RoundingMode.HALF_UP), null))
         .toList();
@@ -241,27 +238,7 @@ public class PayService {
     return "success";
   }
 
-  /* ───────── USDT 人工核销 ───────── */
-
-  @Transactional
-  public Map<String, Object> claimUsdt(long userId, String orderNo, String txHash) {
-    PayRepo.PayOrder order = repo.find(userId, orderNo)
-        .orElseThrow(() -> BizException.notFound("订单不存在"));
-    if (!"usdt".equals(order.channel())) {
-      throw new BizException("该订单不是 USDT 订单");
-    }
-    if (!"pending".equals(order.status())) {
-      throw new BizException("当前订单状态不可提交凭证：" + order.status());
-    }
-    if (txHash == null || txHash.trim().length() < 16) {
-      throw new BizException("请填写正确的交易哈希");
-    }
-    repo.markReviewing(orderNo, txHash.trim());
-    return Map.of("orderNo", orderNo, "status", "reviewing",
-        "message", "凭证已提交，核销通过后余额自动到账");
-  }
-
-  /** 管理员确认 USDT / 手工到账 */
+  /** 管理员人工补单：确认已收到钱，直接上账 */
   @Transactional
   public Map<String, Object> adminConfirm(String orderNo) {
     PayRepo.PayOrder order = repo.find(orderNo)
@@ -275,6 +252,51 @@ public class PayService {
     String tradeNo = "MANUAL-" + orderNo;
     int updated = settleService.settle(orderNo, tradeNo, order.amountCny(), "管理员确认");
     return Map.of("orderNo", orderNo, "status", "paid", "duplicated", updated == 0);
+  }
+
+  /* ───────── 取消与订单管理 ───────── */
+
+  /** 用户取消自己未支付的订单 */
+  @Transactional
+  public Map<String, Object> cancel(long userId, String orderNo) {
+    PayRepo.PayOrder order = repo.find(userId, orderNo)
+        .orElseThrow(() -> BizException.notFound("订单不存在"));
+    if ("paid".equals(order.status())) {
+      throw new BizException("订单已支付，不能取消；如需退回请走退款申请");
+    }
+    if ("closed".equals(order.status()) || "canceled".equals(order.status())) {
+      return Map.of("orderNo", orderNo, "status", order.status(), "duplicated", true);
+    }
+    if (!"pending".equals(order.status())) {
+      throw new BizException("当前状态不可取消：" + order.status());
+    }
+    int updated = repo.closePending(orderNo);
+    return Map.of("orderNo", orderNo, "status", updated > 0 ? "closed" : order.status(),
+        "duplicated", updated == 0);
+  }
+
+  /** 管理员：全站订单，可按状态 / 关键字筛选 */
+  public Map<String, Object> adminOrders(String status, String q, int page, int size) {
+    int p = Math.max(1, page);
+    int s = Math.min(Math.max(1, size), 200);
+    List<Map<String, Object>> items = repo.adminList(status, q, (p - 1) * s, s).stream()
+        .map(o -> orderPayload(o, o.amountCny().divide(props.getRate(), 2, RoundingMode.HALF_UP), null))
+        .toList();
+    long total = repo.adminCount(status, q);
+    return Map.of("items", items, "total", total, "page", p, "size", s);
+  }
+
+  /** 管理员关闭订单（未支付的直接关；已支付的只能走退款） */
+  @Transactional
+  public Map<String, Object> adminClose(String orderNo) {
+    PayRepo.PayOrder order = repo.find(orderNo)
+        .orElseThrow(() -> BizException.notFound("订单不存在"));
+    if ("paid".equals(order.status())) {
+      throw new BizException("已支付订单请走退款流程，不能直接关闭");
+    }
+    int updated = repo.closePending(orderNo);
+    return Map.of("orderNo", orderNo, "closed", updated > 0, "status",
+        updated > 0 ? "closed" : order.status());
   }
 
   /* ───────── 退款 ───────── */

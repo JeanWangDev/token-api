@@ -7,21 +7,19 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * 支付通道配置。全部通过 TOKEN_PAY_* 环境变量注入，仓库里不出现任何商户密钥。
  *
  * <pre>
- * TOKEN_PAY_CHANNEL            默认通道：mock | aggpay | usdt（mock 仅在本地联调时使用）
+ * TOKEN_PAY_CHANNEL            默认通道：aggpay（唯一通道，模拟支付与 USDT 已下线）
  * TOKEN_PAY_NOTIFY_BASE        回调根地址，例如 https://api.your-domain.com
  * TOKEN_PAY_AGGPAY_BASE_URL    聚合支付接口地址
  * TOKEN_PAY_AGGPAY_APP_ID      商户号
  * TOKEN_PAY_AGGPAY_APP_SECRET  商户密钥
- * TOKEN_PAY_USDT_ADDRESS       收款地址（TRC20 / ERC20）
- * TOKEN_PAY_USDT_NETWORK       网络标识
- * TOKEN_PAY_USDT_RATE          CNY/USD 汇率，用于套餐折算与自定义金额换算
+ * TOKEN_PAY_RATE               CNY/USD 汇率，用于套餐折算与自定义金额换算
  * </pre>
  */
 @ConfigurationProperties(prefix = "token.pay")
 public class PayProperties {
 
   /** 默认通道，下单未指定时使用 */
-  private String channel = "mock";
+  private String channel = "aggpay";
   /** 回调根地址，回调 URL = notifyBase + /api/pay/notify/{channel} */
   private String notifyBase = "http://127.0.0.1:8080";
   /** 订单有效期（分钟） */
@@ -30,8 +28,10 @@ public class PayProperties {
   private BigDecimal minAmountCny = new BigDecimal("1");
   private BigDecimal maxAmountCny = new BigDecimal("50000");
 
+  /** CNY/USD 汇率：充值金额换算成美元额度，也用于展示套餐折算 */
+  private BigDecimal rate = new BigDecimal("7.1");
+
   private final Aggpay aggpay = new Aggpay();
-  private final Usdt usdt = new Usdt();
 
   public String getChannel() { return channel; }
   public void setChannel(String channel) { this.channel = channel; }
@@ -48,8 +48,10 @@ public class PayProperties {
   public BigDecimal getMaxAmountCny() { return maxAmountCny; }
   public void setMaxAmountCny(BigDecimal maxAmountCny) { this.maxAmountCny = maxAmountCny; }
 
+  public BigDecimal getRate() { return rate; }
+  public void setRate(BigDecimal rate) { this.rate = rate; }
+
   public Aggpay getAggpay() { return aggpay; }
-  public Usdt getUsdt() { return usdt; }
 
   /** 聚合支付（快米兔 / 类似通道） */
   public static class Aggpay {
@@ -109,23 +111,4 @@ public class PayProperties {
     }
   }
 
-  /** USDT 收款（链上确认 + 人工/自动核销） */
-  public static class Usdt {
-    private String address = "";
-    private String network = "TRC20";
-    private BigDecimal rate = new BigDecimal("7.1");
-
-    public String getAddress() { return address; }
-    public void setAddress(String address) { this.address = address; }
-
-    public String getNetwork() { return network; }
-    public void setNetwork(String network) { this.network = network; }
-
-    public BigDecimal getRate() { return rate; }
-    public void setRate(BigDecimal rate) { this.rate = rate; }
-
-    public boolean configured() {
-      return address != null && !address.isBlank();
-    }
-  }
 }

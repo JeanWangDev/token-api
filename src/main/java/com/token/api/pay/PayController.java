@@ -43,7 +43,6 @@ public class PayController {
 
   public record CreateOrderRequest(Long packageId, BigDecimal amountCny, String payMethod) {}
 
-  public record ClaimRequest(String txHash) {}
 
   public record RefundRequest(String reason) {}
 
@@ -78,12 +77,10 @@ public class PayController {
     return ApiResponse.ok(payService.check(require(user).id(), orderNo));
   }
 
-  @PostMapping("/orders/{orderNo}/claim")
-  public ApiResponse<Map<String, Object>> claim(@AuthenticationPrincipal LoginUser user,
-                                                @PathVariable String orderNo,
-                                                @RequestBody ClaimRequest req) {
-    return ApiResponse.ok(payService.claimUsdt(require(user).id(), orderNo,
-        req == null ? null : req.txHash()));
+  @PostMapping("/orders/{orderNo}/cancel")
+  public ApiResponse<Map<String, Object>> cancel(@AuthenticationPrincipal LoginUser user,
+                                                 @PathVariable String orderNo) {
+    return ApiResponse.ok(payService.cancel(require(user).id(), orderNo));
   }
 
   @PostMapping("/orders/{orderNo}/refund")
@@ -110,34 +107,36 @@ public class PayController {
     }
   }
 
-  /* ───────── 联调：模拟支付成功（仅 mock 通道） ───────── */
+  /* ───────── 管理端：订单管理 ───────── */
 
-  @PostMapping("/mock/{orderNo}/success")
-  public ApiResponse<Map<String, Object>> mockSuccess(@AuthenticationPrincipal LoginUser user,
-                                                      @PathVariable String orderNo) {
-    LoginUser current = require(user);
-    PayRepo.PayOrder order = payService.findOrder(orderNo)
-        .orElseThrow(() -> BizException.notFound("订单不存在"));
-    if (order.userId() != current.id()) {
-      throw BizException.notFound("订单不存在");
-    }
-    if (!"mock".equals(order.channel())) {
-      throw new BizException("当前订单不是模拟支付订单");
-    }
-    payService.adminConfirm(orderNo);
-    return ApiResponse.ok(payService.detail(current.id(), orderNo));
+  @GetMapping("/admin/orders")
+  public ApiResponse<Map<String, Object>> adminOrders(@AuthenticationPrincipal LoginUser user,
+                                                      @RequestParam(required = false) String status,
+                                                      @RequestParam(required = false) String q,
+                                                      @RequestParam(defaultValue = "1") int page,
+                                                      @RequestParam(defaultValue = "20") int size) {
+    requireAdmin(user);
+    return ApiResponse.ok(payService.adminOrders(status, q, page, size));
   }
 
-  /* ───────── 管理端：USDT 人工核销确认 ───────── */
+  @PostMapping("/admin/orders/{orderNo}/close")
+  public ApiResponse<Map<String, Object>> adminClose(@AuthenticationPrincipal LoginUser user,
+                                                     @PathVariable String orderNo) {
+    requireAdmin(user);
+    return ApiResponse.ok(payService.adminClose(orderNo));
+  }
 
   @PostMapping("/admin/orders/{orderNo}/confirm")
   public ApiResponse<Map<String, Object>> adminConfirm(@AuthenticationPrincipal LoginUser user,
                                                        @PathVariable String orderNo) {
-    LoginUser current = require(user);
-    if (!current.isAdmin()) {
-      throw new BizException("需要管理员权限");
-    }
+    requireAdmin(user);
     return ApiResponse.ok(payService.adminConfirm(orderNo));
+  }
+
+  private void requireAdmin(LoginUser user) {
+    if (user == null || !user.isAdmin()) {
+      throw new BizException("需要管理员权限", 403);
+    }
   }
 
   private LoginUser require(LoginUser user) {
