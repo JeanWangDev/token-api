@@ -106,17 +106,16 @@ public class ProxyService {
         && ctx.quotaUsed() != null && ctx.quotaUsed().compareTo(ctx.quotaLimit()) >= 0) {
       throw BizException.paymentRequired("该密钥额度已用尽");
     }
-    if (!gate.tryAcquire(ctx.tokenId(), ctx.concurrency())) {
-      throw new BizException("并发超限，请稍后重试", 429);
-    }
-
     String model = extractModel(rawBody);
-    // 先解析上游：配置缺失要在占用并发名额、写响应之前就明确报错
+    // 先解析上游：模型不存在要在占用并发名额之前就报错，避免白占名额
     UpstreamRouter.Target target = upstreamEnabled ? router.resolve(model) : null;
     Optional<ModelRow> modelRow = catalog.findModel(model);
     if (upstreamEnabled && modelRow.isEmpty()) {
       throw new BizException("模型不存在：" + model, 400);
     }
+    // 并发名额只 acquire 一次，与 finally 里的 release 一一对应。
+    // 历史 bug：这里曾重复 acquire 两次而只 release 一次，计数器只增不减，
+    // 密钥发到十几条请求后就会永久 429，必须重启才恢复。
     if (!gate.tryAcquire(ctx.tokenId(), ctx.concurrency())) {
       throw new BizException("并发超限，请稍后重试", 429);
     }
@@ -200,6 +199,11 @@ public class ProxyService {
         errorCode = "upstream_error";
         log.warn("上游异常 requestId={}", requestId, e);
         try {
+          // 还没往外写过任何字节，就把真实状态码给客户端（502），
+          // 否则上游挂了也回 200，客户 SDK 不会抛错、只会拿到空内容。
+          if (!response.isCommitted()) {
+            response.setStatus(502);
+          }
           writeErrorFrame(out, anthropic, "upstream_error", e.getMessage());
         } catch (IOException ignored) {
           // 已经写不出去了，正常

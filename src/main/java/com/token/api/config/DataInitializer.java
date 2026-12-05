@@ -36,7 +36,7 @@ public class DataInitializer implements CommandLineRunner {
 
     jdbc.update("INSERT INTO model_groups (id, name, ratio, description, concurrency) VALUES (1,'官方直转',1.8000,'官方渠道，稳定性最高',10)");
     jdbc.update("INSERT INTO model_groups (id, name, ratio, description, concurrency) VALUES (2,'特价渠道',1.6000,'云厂商渠道，价格更低',20)");
-    jdbc.update("INSERT INTO model_groups (id, name, ratio, description, concurrency) VALUES (3,'国产模型',1.4500,'国产模型专用通道，走量款',10)");
+    jdbc.update("INSERT INTO model_groups (id, name, ratio, description, concurrency) VALUES (3,'国产模型',1.0000,'国产模型专用通道，走量款',10)");
 
     seedModels();
 
@@ -117,15 +117,15 @@ public class DataInitializer implements CommandLineRunner {
              int ctx, String endpoints, String desc, boolean enabled) {}
     // enabled=false 的模型在广场里标「即将上线」，点进去也不会给客户 502
     List<M> models = List.of(
-        // ── 已接通上游：DeepSeek 官方（美元计价，取高峰价为成本基准）──
-        new M("deepseek-flash", "DeepSeek", 3, 0.30, 1.20, 0.006, 1048576, "openai,anthropic", "V4.1 轻量版，1M 上下文，支持图片", true),
-        new M("deepseek-v4-pro", "DeepSeek", 3, 1.32, 3.96, 0.044, 1048576, "openai,anthropic", "V4 Pro，复杂推理与长任务", true),
-        new M("deepseek-chat", "DeepSeek", 3, 0.30, 1.20, 0.006, 1048576, "openai,anthropic", "兼容别名，实际路由到 deepseek-flash", true),
-        new M("deepseek-reasoner", "DeepSeek", 3, 1.32, 3.96, 0.044, 1048576, "openai,anthropic", "兼容别名，实际路由到 deepseek-v4-pro", true),
-        // ── 已接通上游：阿里百炼（人民币官方价 ÷7.1 折美元）──
-        new M("qwen4-max", "Alibaba", 3, 1.4085, 4.2254, 0.0704, 1048576, "openai,anthropic", "通义旗舰，复杂推理与编程", true),
-        new M("qwen3.8-max", "Alibaba", 3, 1.6901, 5.0704, 0.1690, 262144, "openai,anthropic", "通义 3.8 旗舰", true),
-        new M("qwen3.8-flash", "Alibaba", 3, 0.1127, 0.3803, 0.0141, 1048576, "openai,anthropic", "快速低成本，适合高并发与批量", true),
+        // ── 已接通上游：DeepSeek 官方（美元计价，取厂商高峰价 ×1.45 后落库，分组倍率=1）──
+        new M("deepseek-flash", "DeepSeek", 3, 0.435, 1.74, 0.0087, 1048576, "openai,anthropic", "V4.1 轻量版，1M 上下文，支持图片", true),
+        new M("deepseek-v4-pro", "DeepSeek", 3, 1.914, 5.742, 0.0638, 1048576, "openai,anthropic", "V4 Pro，复杂推理与长任务", true),
+        new M("deepseek-chat", "DeepSeek", 3, 0.435, 1.74, 0.0087, 1048576, "openai,anthropic", "兼容别名，实际路由到 deepseek-flash", true),
+        new M("deepseek-reasoner", "DeepSeek", 3, 1.914, 5.742, 0.0638, 1048576, "openai,anthropic", "兼容别名，实际路由到 deepseek-v4-pro", true),
+        // ── 已接通上游：阿里百炼（人民币官方价 ÷7.1 折美元，再 ×1.45）──
+        new M("qwen4-max", "Alibaba", 3, 2.042325, 6.12683, 0.10208, 1048576, "openai,anthropic", "通义旗舰，复杂推理与编程", true),
+        new M("qwen3.8-max", "Alibaba", 3, 2.450645, 7.35208, 0.24505, 262144, "openai,anthropic", "通义 3.8 旗舰", true),
+        new M("qwen3.8-flash", "Alibaba", 3, 0.163415, 0.551435, 0.020445, 1048576, "openai,anthropic", "快速低成本，适合高并发与批量", true),
         // ── 未接通上游：先上架占位，enabled=false ──
         new M("claude-sonnet-4-5", "Anthropic", 1, 3, 15, 0.3, 200000, "anthropic,openai", "均衡能力与成本，主力对话模型", false),
         new M("claude-haiku-4-5", "Anthropic", 1, 0.8, 4, 0.08, 200000, "anthropic,openai", "低延迟轻量模型", false),
