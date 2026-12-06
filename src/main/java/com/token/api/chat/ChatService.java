@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.token.api.billing.PricingPolicy;
 import com.token.api.common.BizException;
 import com.token.api.common.Crypto;
 import com.token.api.gateway.OutboundClients;
@@ -48,15 +49,18 @@ public class ChatService {
   private final UpstreamRouter router;
   private final UserRepo users;
   private final UsageRepo usage;
+  private final PricingPolicy pricing;
   private final ObjectMapper mapper = new ObjectMapper();
   private final HttpClient http = HttpClient.newBuilder()
       .connectTimeout(Duration.ofSeconds(20)).build();
 
-  public ChatService(ChatRepo repo, UpstreamRouter router, UserRepo users, UsageRepo usage) {
+  public ChatService(ChatRepo repo, UpstreamRouter router, UserRepo users, UsageRepo usage,
+                     PricingPolicy pricing) {
     this.repo = repo;
     this.router = router;
     this.users = users;
     this.usage = usage;
+    this.pricing = pricing;
   }
 
   public List<Map<String, Object>> conversations(long userId) {
@@ -165,7 +169,8 @@ public class ChatService {
             .add(BigDecimal.valueOf(outTok).divide(BigDecimal.valueOf(1_000_000))
                 .multiply(outputPrice))
             .setScale(6, RoundingMode.HALF_UP);
-        BigDecimal cost = standard.multiply(ratio).setScale(6, RoundingMode.HALF_UP);
+        BigDecimal cost = standard.multiply(ratio).multiply(pricing.factor(userId))
+            .setScale(6, RoundingMode.HALF_UP);
         if ("error".equals(status) && answer.isEmpty()) {
           cost = BigDecimal.ZERO;
         }

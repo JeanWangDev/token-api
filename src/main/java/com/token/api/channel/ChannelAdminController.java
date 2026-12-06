@@ -325,21 +325,31 @@ public class ChannelAdminController {
     return true;
   }
 
+  /** 与 model_catalog 既有的厂商名保持同一拼写，前端按字符串精确匹配品牌标识 */
   private static String vendorOf(String channelName) {
     if (channelName == null) {
-      return "openai";
+      return "OpenAI";
     }
     String n = channelName.toLowerCase();
     if (n.contains("openai") || n.contains("gpt")) {
-      return "openai";
+      return "OpenAI";
     }
     if (n.contains("deepseek")) {
-      return "deepseek";
+      return "DeepSeek";
     }
     if (n.contains("百炼") || n.contains("qwen") || n.contains("阿里")) {
-      return "qwen";
+      return "Alibaba";
     }
-    return "openai";
+    if (n.contains("claude") || n.contains("anthropic")) {
+      return "Anthropic";
+    }
+    if (n.contains("gemini") || n.contains("google")) {
+      return "Google";
+    }
+    if (n.contains("kimi") || n.contains("moonshot")) {
+      return "Moonshot";
+    }
+    return "OpenAI";
   }
 
   private static String stripTrailingSlash(String url) {

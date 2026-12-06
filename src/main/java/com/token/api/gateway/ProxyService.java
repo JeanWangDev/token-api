@@ -6,6 +6,7 @@ import com.token.api.common.BizException;
 import com.token.api.common.Crypto;
 import com.token.api.model.Dtos.KeyContext;
 import com.token.api.model.Dtos.ModelRow;
+import com.token.api.billing.PricingPolicy;
 import com.token.api.repo.CatalogRepo;
 import com.token.api.repo.KeyRepo;
 import com.token.api.repo.UsageRepo;
@@ -50,6 +51,7 @@ public class ProxyService {
   private final CatalogRepo catalog;
   private final ConcurrencyGate gate;
   private final AnthropicBridge bridge;
+  private final PricingPolicy pricing;
 
   @Value("${token.upstream.enabled:false}")
   private boolean upstreamEnabled;
@@ -66,7 +68,7 @@ public class ProxyService {
 
   public ProxyService(ObjectMapper mapper, KeyRepo keys, UserRepo users, UsageRepo usage,
                       CatalogRepo catalog, ConcurrencyGate gate, AnthropicBridge bridge,
-                      UpstreamRouter router,
+                      UpstreamRouter router, PricingPolicy pricing,
                       @Value("${token.upstream.connect-timeout-ms:5000}") long connectTimeoutMs) {
     this.mapper = mapper;
     this.keys = keys;
@@ -76,6 +78,7 @@ public class ProxyService {
     this.gate = gate;
     this.bridge = bridge;
     this.router = router;
+    this.pricing = pricing;
     this.connectTimeoutMs = connectTimeoutMs;
     this.http = HttpClient.newBuilder()
         .connectTimeout(Duration.ofMillis(connectTimeoutMs))
@@ -581,7 +584,8 @@ public class ProxyService {
           .multiply(inputPrice)
           .add(BigDecimal.valueOf(outputTokens).divide(BigDecimal.valueOf(1_000_000)).multiply(outputPrice))
           .setScale(6, RoundingMode.HALF_UP);
-      BigDecimal actual = standard.multiply(ratio).setScale(6, RoundingMode.HALF_UP);
+      BigDecimal actual = standard.multiply(ratio).multiply(pricing.factor(ctx.userId()))
+          .setScale(6, RoundingMode.HALF_UP);
 
       if (actual.signum() > 0 && !"error".equals(status)) {
         users.addBalance(ctx.userId(), actual.negate());
