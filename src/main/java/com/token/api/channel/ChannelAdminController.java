@@ -5,6 +5,7 @@ import com.token.api.common.ApiResponse;
 import com.token.api.common.BizException;
 import com.token.api.common.SecretBox;
 import com.token.api.gateway.ChannelRegistry;
+import com.token.api.gateway.OutboundClients;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -53,14 +54,14 @@ public class ChannelAdminController {
   }
 
   public record UpsertRequest(String name, String type, String baseUrl, String path,
-                              String models, Integer weight, Integer priority, String status,
-                              String apiKey, String region) {}
+                              String proxyUrl, String models, Integer weight, Integer priority,
+                              String status, String apiKey, String region) {}
 
   @GetMapping
   public ApiResponse<Map<String, Object>> list(@AuthenticationPrincipal LoginUser user) {
     requireAdmin(user);
     List<Map<String, Object>> items = jdbc.query("""
-        SELECT id, name, type, base_url, path, region, models, weight, priority, status,
+        SELECT id, name, type, base_url, path, proxy_url, region, models, weight, priority, status,
                health_score, api_key_enc, key_updated_at, last_error, last_probe_ms
         FROM channels ORDER BY priority ASC, id ASC
         """, (rs, i) -> {
@@ -70,6 +71,7 @@ public class ChannelAdminController {
       m.put("type", rs.getString("type"));
       m.put("baseUrl", rs.getString("base_url"));
       m.put("path", rs.getString("path"));
+      m.put("proxyUrl", rs.getString("proxy_url"));
       m.put("region", rs.getString("region"));
       m.put("models", rs.getString("models"));
       m.put("weight", rs.getInt("weight"));
@@ -96,11 +98,12 @@ public class ChannelAdminController {
       throw new BizException("请填写渠道名称", 400);
     }
     jdbc.update("""
-        INSERT INTO channels (name, type, base_url, path, region, models, weight, priority,
-          status, health_score, api_key_enc, key_updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 100, ?, NOW())
+        INSERT INTO channels (name, type, base_url, path, proxy_url, region, models, weight,
+          priority, status, health_score, api_key_enc, key_updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, ?, NOW())
         """, req.name().trim(), trimTo(req.type(), "openai"), req.baseUrl(), req.path(),
-        req.region(), trimTo(req.models(), ""), req.weight() == null ? 100 : req.weight(),
+        blankToNull(req.proxyUrl()), req.region(), trimTo(req.models(), ""),
+        req.weight() == null ? 100 : req.weight(),
         req.priority() == null ? 1 : req.priority(), trimTo(req.status(), "active"),
         req.apiKey() == null || req.apiKey().isBlank() ? null : box.encrypt(req.apiKey().trim()));
     registry.refresh();
@@ -124,12 +127,14 @@ public class ChannelAdminController {
     jdbc.update("""
         UPDATE channels SET name = COALESCE(?, name), type = COALESCE(?, type),
           base_url = COALESCE(?, base_url), path = COALESCE(?, path),
+          proxy_url = COALESCE(?, proxy_url),
           region = COALESCE(?, region), models = COALESCE(?, models),
           weight = COALESCE(?, weight), priority = COALESCE(?, priority),
           status = COALESCE(?, status)
         WHERE id = ?
         """, blankToNull(req.name()), blankToNull(req.type()), blankToNull(req.baseUrl()),
-        blankToNull(req.path()), blankToNull(req.region()), blankToNull(req.models()),
+        blankToNull(req.path()), blankToNull(req.proxyUrl()), blankToNull(req.region()),
+        blankToNull(req.models()),
         req.weight(), req.priority(), blankToNull(req.status()), id);
     registry.refresh();
     return ApiResponse.ok(Map.of("refreshed", true));
@@ -179,7 +184,8 @@ public class ChannelAdminController {
       } else {
         b.header("Authorization", "Bearer " + plain);
       }
-      HttpResponse<String> resp = http.send(b.build(),
+      String proxy = (String) row.get("proxy_url");
+      HttpResponse<String> resp = clientFor(proxy).send(b.build(),
           HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
       int ms = (int) (System.currentTimeMillis() - start);
       boolean ok = resp.statusCode() < 400;
@@ -247,7 +253,7 @@ public class ChannelAdminController {
           .timeout(Duration.ofSeconds(20))
           .header("Authorization", "Bearer " + plain)
           .GET().build();
-      HttpResponse<String> resp = http.send(req,
+      HttpResponse<String> resp = clientFor((String) row.get("proxy_url")).send(req,
           HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
       if (resp.statusCode() >= 400) {
         throw new BizException("上游 " + resp.statusCode() + "：" + truncate(resp.body(), 200), 502);
@@ -256,7 +262,8 @@ public class ChannelAdminController {
           MAPPER.readTree(resp.body()).path("data");
       for (com.fasterxml.jackson.databind.JsonNode item : node) {
         String mid = item.path("id").asText("");
-        if (!mid.isBlank()) {
+        // 只要对话类；语音、图像、向量、实时、审核等端点这里用不上，别塞进路由白名单
+        if (!mid.isBlank() && isChatModel(mid)) {
           found.add(mid);
         }
       }
@@ -297,8 +304,26 @@ public class ChannelAdminController {
     return ApiResponse.ok(out);
   }
 
+  private java.net.http.HttpClient clientFor(String proxyUrl) {
+    return OutboundClients.of(proxyUrl, 20_000);
+  }
+
   private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER =
       new com.fasterxml.jackson.databind.ObjectMapper();
+
+  private static final List<String> NON_CHAT = List.of("tts", "transcribe", "audio", "realtime",
+      "image", "embedding", "whisper", "moderation", "search", "live", "omni-moderation");
+
+  /** 粗筛：名字里带语音/图像/向量等能力的直接排除，只留下文本对话模型 */
+  private static boolean isChatModel(String id) {
+    String m = id.toLowerCase();
+    for (String bad : NON_CHAT) {
+      if (m.contains(bad)) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   private static String vendorOf(String channelName) {
     if (channelName == null) {

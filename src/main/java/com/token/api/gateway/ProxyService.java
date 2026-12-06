@@ -62,6 +62,7 @@ public class ProxyService {
   private final UpstreamRouter router;
 
   private final HttpClient http;
+  private final long connectTimeoutMs;
 
   public ProxyService(ObjectMapper mapper, KeyRepo keys, UserRepo users, UsageRepo usage,
                       CatalogRepo catalog, ConcurrencyGate gate, AnthropicBridge bridge,
@@ -75,6 +76,7 @@ public class ProxyService {
     this.gate = gate;
     this.bridge = bridge;
     this.router = router;
+    this.connectTimeoutMs = connectTimeoutMs;
     this.http = HttpClient.newBuilder()
         .connectTimeout(Duration.ofMillis(connectTimeoutMs))
         .version(HttpClient.Version.HTTP_1_1)
@@ -429,6 +431,15 @@ public class ProxyService {
     }
   }
 
+  /** 渠道配了出口代理就用带代理的 client，否则复用默认连接池 */
+  private HttpClient clientFor(UpstreamRouter.Target target) {
+    String proxy = target.proxyUrl();
+    if (proxy == null || proxy.isBlank()) {
+      return http;
+    }
+    return OutboundClients.of(proxy, connectTimeoutMs);
+  }
+
   /** 非流式上游调用：直接取完整响应体 */
   private byte[] fetchUpstreamOnce(String rawBody, UpstreamRouter.Target target) throws Exception {
     HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(target.baseUrl() + target.path()))
@@ -440,7 +451,8 @@ public class ProxyService {
     } else {
       builder.header("Authorization", "Bearer " + target.apiKey());
     }
-    HttpResponse<byte[]> response = http.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+    HttpResponse<byte[]> response = clientFor(target).send(builder.build(),
+        HttpResponse.BodyHandlers.ofByteArray());
     if (response.statusCode() >= 400) {
       throw new IOException("上游 " + target.provider() + " 返回 " + response.statusCode() + ": "
           + new String(response.body(), StandardCharsets.UTF_8));
@@ -465,7 +477,8 @@ public class ProxyService {
         .header("anthropic-version", "2023-06-01")
         .POST(HttpRequest.BodyPublishers.ofString(rawBody, StandardCharsets.UTF_8))
         .build();
-    HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+    HttpResponse<InputStream> response = clientFor(target).send(request,
+        HttpResponse.BodyHandlers.ofInputStream());
     if (response.statusCode() >= 400) {
       String errorBody = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
       throw new IOException("上游 " + target.provider() + " 返回 " + response.statusCode() + ": " + errorBody);
@@ -490,7 +503,7 @@ public class ProxyService {
       builder.header("Authorization", "Bearer " + target.apiKey());
     }
 
-    HttpResponse<InputStream> response = http.send(builder.build(),
+    HttpResponse<InputStream> response = clientFor(target).send(builder.build(),
         HttpResponse.BodyHandlers.ofInputStream());
     if (response.statusCode() >= 400) {
       String errorBody = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);

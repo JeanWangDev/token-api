@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.token.api.common.BizException;
 import com.token.api.common.Crypto;
+import com.token.api.gateway.OutboundClients;
 import com.token.api.gateway.UpstreamRouter;
 import com.token.api.repo.UsageRepo;
 import com.token.api.repo.UserRepo;
@@ -250,7 +251,10 @@ public class ChatService {
             StandardCharsets.UTF_8))
         .build();
 
-    HttpResponse<InputStream> resp = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+    String proxy = t.proxyUrl();
+    HttpResponse<InputStream> resp = (proxy == null || proxy.isBlank() ? http
+        : OutboundClients.of(proxy, 20_000)).send(request,
+        HttpResponse.BodyHandlers.ofInputStream());
     if (resp.statusCode() / 100 != 2) {
       String err = new String(resp.body().readAllBytes(), StandardCharsets.UTF_8);
       throw new BizException("上游 " + resp.statusCode() + "：" + trim(err), 502);

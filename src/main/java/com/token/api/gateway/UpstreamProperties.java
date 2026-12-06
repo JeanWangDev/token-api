@@ -37,7 +37,13 @@ public class UpstreamProperties {
   private String apiKey;
   private String modelMap = "";
 
+  /** 兜底出口代理（只对没单独配代理的 env provider 生效），如 http://127.0.0.1:7897 */
+  private String proxy;
+
   private Map<String, Provider> providers = new LinkedHashMap<>();
+
+  public String getProxy() { return proxy; }
+  public void setProxy(String proxy) { this.proxy = proxy; }
 
   public static class Provider {
     /** openai | anthropic */

@@ -34,7 +34,7 @@ public class UpstreamRouter {
       "zhipu", "https://open.bigmodel.cn/api/paas/v4");
 
   public record Target(long channelId, String provider, String type, String baseUrl,
-                       String apiKey, String path, String model) {}
+                       String apiKey, String path, String model, String proxyUrl) {}
 
   private final UpstreamProperties props;
   private final ChannelRegistry registry;
@@ -73,7 +73,8 @@ public class UpstreamRouter {
       String path = firstNonBlank(p.getPath(),
           "anthropic".equals(type) ? "/messages" : "/chat/completions");
       providers.put(name, new Target(0, name, type, stripTrailingSlash(base),
-          p.getApiKey() == null ? "" : p.getApiKey().trim(), path, null));
+          p.getApiKey() == null ? "" : p.getApiKey().trim(), path, null,
+          props.getProxy()));
     });
 
     // 2) 旧版单上游 → default
@@ -82,7 +83,8 @@ public class UpstreamRouter {
       String path = "anthropic".equals(type) ? "/messages" : "/v1/chat/completions";
       providers.put("default", new Target(0, "default", type,
           stripTrailingSlash(props.getBaseUrl().trim()),
-          props.getApiKey() == null ? "" : props.getApiKey().trim(), path, null));
+          props.getApiKey() == null ? "" : props.getApiKey().trim(), path, null,
+          props.getProxy()));
     }
 
     // 3) 路由表
@@ -159,7 +161,8 @@ public class UpstreamRouter {
       if (alias != null && !alias.isBlank() && candidates.size() == 1) {
         upstream = alias;
       }
-      out.add(new Target(c.id(), c.name(), c.type(), c.baseUrl(), c.apiKey(), c.path(), upstream));
+      out.add(new Target(c.id(), c.name(), c.type(), c.baseUrl(), c.apiKey(), c.path(), upstream,
+          c.proxyUrl()));
     }
     if (!out.isEmpty()) {
       return out;
@@ -192,7 +195,7 @@ public class UpstreamRouter {
       throw new BizException("上游渠道 " + providerName + " 未配置 API Key", 502);
     }
     return List.of(new Target(0, t.provider(), t.type(), t.baseUrl(), t.apiKey(), t.path(),
-        upstreamModel));
+        upstreamModel, t.proxyUrl()));
   }
 
   /** 兼容旧调用：只取首选渠道。 */

@@ -33,7 +33,8 @@ public class ChannelRegistry {
   public record Route(String local, String upstream) {}
 
   public record Channel(long id, String name, String type, String baseUrl, String path,
-                        String apiKey, List<Route> routes, int weight, int priority) {}
+                        String proxyUrl, String apiKey, List<Route> routes, int weight,
+                        int priority) {}
 
   /** env 里的 provider 与渠道的匹配特征 */
   private static final Map<String, String> HINTS = Map.of(
@@ -69,7 +70,7 @@ public class ChannelRegistry {
   public synchronized void refresh() {
     List<Channel> loaded = new ArrayList<>();
     jdbc.query("""
-        SELECT id, name, type, base_url, path, models, weight, priority, api_key_enc
+        SELECT id, name, type, base_url, path, proxy_url, models, weight, priority, api_key_enc
         FROM channels WHERE status = 'active'
         ORDER BY priority ASC, weight DESC, id ASC
         """, rs -> {
@@ -107,8 +108,8 @@ public class ChannelRegistry {
         return;
       }
       loaded.add(new Channel(id, name, type, stripTrailingSlash(baseUrl),
-          trimTo(path, defaultPath(type)), key, parseRoutes(rs.getString("models")),
-          rs.getInt("weight"), rs.getInt("priority")));
+          trimTo(path, defaultPath(type)), blankToNull(rs.getString("proxy_url")), key,
+          parseRoutes(rs.getString("models")), rs.getInt("weight"), rs.getInt("priority")));
     });
     this.channels = List.copyOf(loaded);
     log.info("渠道注册表已加载 {} 条：{}", channels.size(),
@@ -205,6 +206,10 @@ public class ChannelRegistry {
       return "bigmodel";
     }
     return null;
+  }
+
+  private static String blankToNull(String v) {
+    return v == null || v.isBlank() ? null : v.trim();
   }
 
   private static List<Route> parseRoutes(String models) {
