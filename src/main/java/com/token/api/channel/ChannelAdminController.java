@@ -220,6 +220,103 @@ public class ChannelAdminController {
     return eq > 0 ? first.substring(eq + 1).trim() : first;
   }
 
+  /**
+   * 按该渠道的密钥去上游拉真实模型清单（GET {base}/models），同步进 model_catalog。
+   *
+   * <p>已存在的模型只补到渠道 models 字段，不动价格与开关；新发现的模型以
+   * enabled=0、价格 0 落库，等管理员补齐价格后再上线，避免"白送"。
+   */
+  @PostMapping("/{id}/sync-models")
+  public ApiResponse<Map<String, Object>> syncModels(@AuthenticationPrincipal LoginUser user,
+                                                     @PathVariable long id) {
+    requireAdmin(user);
+    List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM channels WHERE id = ?", id);
+    if (rows.isEmpty()) {
+      throw new BizException("渠道不存在", 404);
+    }
+    Map<String, Object> row = rows.get(0);
+    String plain = box.decrypt((String) row.get("api_key_enc"));
+    if (plain == null || plain.isBlank()) {
+      throw new BizException("该渠道还没有配置密钥", 400);
+    }
+    String base = stripTrailingSlash((String) row.get("base_url"));
+    long start = System.currentTimeMillis();
+    List<String> found = new ArrayList<>();
+    try {
+      HttpRequest req = HttpRequest.newBuilder(URI.create(base + "/models"))
+          .timeout(Duration.ofSeconds(20))
+          .header("Authorization", "Bearer " + plain)
+          .GET().build();
+      HttpResponse<String> resp = http.send(req,
+          HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+      if (resp.statusCode() >= 400) {
+        throw new BizException("上游 " + resp.statusCode() + "：" + truncate(resp.body(), 200), 502);
+      }
+      com.fasterxml.jackson.databind.JsonNode node =
+          MAPPER.readTree(resp.body()).path("data");
+      for (com.fasterxml.jackson.databind.JsonNode item : node) {
+        String mid = item.path("id").asText("");
+        if (!mid.isBlank()) {
+          found.add(mid);
+        }
+      }
+    } catch (BizException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new BizException("拉取模型列表失败：" + e.getMessage(), 502);
+    }
+    found.sort(String::compareTo);
+    List<String> added = new ArrayList<>();
+    Integer groupId = jdbc.query("""
+        SELECT id FROM model_groups ORDER BY ratio ASC LIMIT 1
+        """, (rs, i) -> rs.getInt("id")).stream().findFirst().orElse(null);
+    for (String m : found) {
+      Integer exists = jdbc.queryForObject(
+          "SELECT COUNT(*) FROM model_catalog WHERE name = ?", Integer.class, m);
+      if (exists != null && exists > 0) {
+        continue;
+      }
+      if (groupId == null) {
+        break;
+      }
+      jdbc.update("""
+          INSERT INTO model_catalog (name, vendor, group_id, input_price, output_price,
+            cache_price, context_limit, endpoints, description, enabled)
+          VALUES (?, ?, ?, 0, 0, 0, 0, 'chat', '待补价格', 0)
+          """, m, vendorOf((String) row.get("name")), groupId);
+      added.add(m);
+    }
+    if (!found.isEmpty()) {
+      jdbc.update("UPDATE channels SET models = ? WHERE id = ?", String.join(",", found), id);
+      registry.refresh();
+    }
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("found", found);
+    out.put("added", added);
+    out.put("ms", (int) (System.currentTimeMillis() - start));
+    return ApiResponse.ok(out);
+  }
+
+  private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER =
+      new com.fasterxml.jackson.databind.ObjectMapper();
+
+  private static String vendorOf(String channelName) {
+    if (channelName == null) {
+      return "openai";
+    }
+    String n = channelName.toLowerCase();
+    if (n.contains("openai") || n.contains("gpt")) {
+      return "openai";
+    }
+    if (n.contains("deepseek")) {
+      return "deepseek";
+    }
+    if (n.contains("百炼") || n.contains("qwen") || n.contains("阿里")) {
+      return "qwen";
+    }
+    return "openai";
+  }
+
   private static String stripTrailingSlash(String url) {
     if (url == null) {
       return "";
