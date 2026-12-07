@@ -190,7 +190,7 @@ public class ProxyService {
             } catch (Exception e) {
               last = e;
               router.mark(t.channelId(), false, e.getMessage(), null);
-              log.warn("渠道 [{}] 非流式失败，切下一条：{}", t.provider(), e.getMessage());
+              log.warn("渠道 [{}] 非流式失败，切下一条：{}", t.provider(), e.toString(), e);
             }
           }
           if (!ok) {
