@@ -66,6 +66,17 @@ public class PayRepo {
       FROM orders o LEFT JOIN recharge_packages p ON p.id = o.package_id
       """;
 
+  /**
+   * 剩余有效秒数。用数据库时钟计算（NOW() 与 expired_at 同源），
+   * 避免 JVM 与 MySQL 时区不一致时把刚下的单判成已过期。
+   */
+  public int remainingSeconds(String orderNo) {
+    Integer s = jdbc.queryForObject(
+        "SELECT TIMESTAMPDIFF(SECOND, NOW(), expired_at) FROM orders WHERE order_no = ?",
+        Integer.class, orderNo);
+    return s == null ? 0 : Math.max(0, s);
+  }
+
   public Optional<PayOrder> find(String orderNo) {
     return jdbc.query(SELECT + " WHERE o.order_no = ?", MAPPER, orderNo).stream().findFirst();
   }

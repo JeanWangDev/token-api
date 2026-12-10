@@ -160,7 +160,8 @@ public class AggPayProvider implements PaymentProvider {
       return null;
     }
     int ttl = Math.min(props.getOrderTtlMinutes(), 20); // 收银台自身约 20 分钟过期
-    return new PayOrder(channel(), null, scanUrl, null,
+    // scanUrl 既是二维码内容，也是移动端可直达的 H5 支付页，前端可据此提供「打开支付页」
+    return new PayOrder(channel(), scanUrl, scanUrl, null,
         java.time.LocalDateTime.now().plusMinutes(ttl));
   }
 

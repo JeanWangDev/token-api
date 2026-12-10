@@ -120,9 +120,10 @@ public class PayService {
       throw new BizException("支付通道「" + provider.displayName() + "」未开通，请联系管理员");
     }
 
+    String payType = resolvePayType(payMethod);
     String orderNo = Crypto.randomOrderNo();
     LocalDateTime expiredAt = LocalDateTime.now().plusMinutes(props.getOrderTtlMinutes());
-    repo.insert(orderNo, userId, pkgId, amount, credit, channel, channel, expiredAt);
+    repo.insert(orderNo, userId, pkgId, amount, credit, payType, channel, expiredAt);
 
     BigDecimal amountUsdt = amount.divide(props.getRate(), 2, RoundingMode.HALF_UP);
     String notifyUrl = trimSlash(props.getNotifyBase()) + "/api/pay/notify/" + channel;
@@ -130,7 +131,7 @@ public class PayService {
     PaymentProvider.PayOrder payOrder;
     try {
       payOrder = provider.create(new PaymentProvider.PayContext(
-          orderNo, subject, amount, amountUsdt, payMethod, notifyUrl, payloadReturnUrl()));
+          orderNo, subject, amount, amountUsdt, payType, notifyUrl, payloadReturnUrl()));
     } catch (RuntimeException e) {
       log.warn("下单失败 order={} channel={} err={}", orderNo, channel, e.getMessage());
       throw new BizException("下单失败：" + e.getMessage());
@@ -144,6 +145,19 @@ public class PayService {
   private String payloadReturnUrl() {
     String base = trimSlash(props.getNotifyBase());
     return base.replace("://api.", "://") + "/billing?paid=1";
+  }
+
+  /** 支付方式归一：wechat / alipay / unionpay，其余归结为「微信 / 支付宝」 */
+  private String resolvePayType(String payMethod) {
+    if (payMethod == null || payMethod.isBlank()) {
+      return "aggpay";
+    }
+    return switch (payMethod.toLowerCase()) {
+      case "wechat", "wxpay", "weixin" -> "wechat";
+      case "alipay", "ali" -> "alipay";
+      case "unionpay" -> "unionpay";
+      default -> "aggpay";
+    };
   }
 
   private String resolveChannel(String payMethod) {
@@ -375,8 +389,7 @@ public class PayService {
     payload.put("createdAt", o.createdAt());
 
     if (o.expiredAt() != null && "pending".equals(o.status())) {
-      long seconds = Duration.between(LocalDateTime.now(), o.expiredAt()).getSeconds();
-      payload.put("expiresIn", Math.max(0, seconds));
+      payload.put("expiresIn", repo.remainingSeconds(o.orderNo()));
     } else {
       payload.put("expiresIn", 0);
     }
